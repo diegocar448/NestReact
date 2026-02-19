@@ -3,17 +3,14 @@ import { IsBoolean, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-va
 
 export class CreateCategoryDto {
   @IsNotEmpty()
-  @IsString()
-  @MaxLength(100)
+  @IsString()  
   name: string;
 
   @IsOptional()
-  @IsString()
-  @MaxLength(255)
+  @IsString()  
   description?: string;
 
   @IsOptional()
-  @IsBoolean()
-  @MaxLength(255)
+  @IsBoolean()  
   isActive?: boolean;
 }
