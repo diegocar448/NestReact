@@ -308,6 +308,28 @@ CMD ["npm", "run", "start:dev"]
 }
 ```
 
+**Adicionar a linha em scripts do package.json**:
+
+```json
+"scripts": {
+    "build": "nest build",
+    "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
+    "start": "nest start",
+    "start:dev": "nest start --watch",
+    "start:debug": "nest start --debug --watch",
+    "start:prod": "node dist/main",
+    "lint": "eslint \"{src,apps,libs,test}/**/*.ts\" --fix",
+    "test": "jest",
+    "test:watch": "jest --watch",
+    "test:cov": "jest --coverage",
+    "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
+    "test:e2e": "jest --config ./test/jest-e2e.json",
+    "seed": "npx tsx src/database/seed.ts"
+  },
+```
+
+
+
 ### 4.2 Configuracao do banco de dados
 
 Crie `src/config/database.config.ts`:
