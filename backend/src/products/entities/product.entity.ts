@@ -1,36 +1,41 @@
 import {
-  Entity, PrimaryGeneratedColumn, Column,
-  CreateDateColumn, UpdateDateColumn, ManyToOne, JoinColumn,
+    Entity,
+    PrimaryGeneratedColumn,
+    Column,
+    CreateDateColumn,
+    UpdateDateColumn,
+    ManyToOne,
+    JoinColumn,
 } from 'typeorm';
 import { Category } from '../../categories/entities/category.entity.js';
 
 @Entity('products')
 export class Product {
-  @PrimaryGeneratedColumn('uuid')
-  id: string;
+    @PrimaryGeneratedColumn('uuid')
+    id: string;
 
-  @Column({ type: 'varchar', length: 100 })
-  name: string;
+    @Column({ type: 'varchar', length: 100 })
+    name: string;
 
-  @Column({ type: 'text', nullable: true })
-  description: string | null;
+    @Column({ type: 'text', nullable: true })
+    description: string | null;
 
-  @Column({ type: 'decimal', precision: 10, scale: 2 })
-  price: number;
+    @Column({ type: 'decimal', precision: 10, scale: 2 })
+    price: number;
 
-  @Column({ type: 'boolean', default: true })
-  isActive: boolean;
+    @Column({ type: 'boolean', default: true })
+    isActive: boolean;
 
-  @CreateDateColumn()
-  createdAt: Date;
+    @CreateDateColumn()
+    createdAt: Date;
 
-  @UpdateDateColumn()
-  updatedAt: Date;
+    @UpdateDateColumn()
+    updatedAt: Date;
 
-  @Column({ type: 'uuid' })
-  categoryId: string;
+    @Column({ type: 'uuid' })
+    categoryId: string;
 
-  @ManyToOne(() => Category, (category) => category.products)
-  @JoinColumn({ name: 'categoryId' })
-  category: Category;
+    @ManyToOne(() => Category, (category) => category.products)
+    @JoinColumn({ name: 'categoryId' })
+    category: Category;
 }
