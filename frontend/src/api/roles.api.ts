@@ -1,3 +1,4 @@
+/** API de Roles — CRUD (CUD requer admin). Roles agrupam permissoes */
 import api from './axios';
 import type { RoleItem, CreateRoleRequest, UpdateRoleRequest } from '../types/role.types';
 import type { PaginatedResponse } from '../types/common.types';

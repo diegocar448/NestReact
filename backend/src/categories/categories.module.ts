@@ -1,3 +1,4 @@
+/** Modulo de Categorias — Exporta CategoriesService para uso em outros modulos */
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Category } from './entities/category.entity.js';
@@ -8,6 +9,6 @@ import { CategoriesController } from './categories.controller.js';
   imports: [TypeOrmModule.forFeature([Category])],
   controllers: [CategoriesController],
   providers: [CategoriesService],
-  exports: [CategoriesService],  // Exporta para o modulo de Roles usar
+  exports: [CategoriesService],
 })
 export class CategoriesModule {}

@@ -1,3 +1,4 @@
+/** API de Autenticacao — login, registro e perfil do usuario logado */
 import api from './axios';
 import type { LoginRequest, RegisterRequest, AuthResponse, User } from '../types/auth.types';
 

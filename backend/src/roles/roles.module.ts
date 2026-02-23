@@ -1,3 +1,7 @@
+/**
+ * Modulo de Roles — Importa PermissionsModule para associar permissoes a roles.
+ * Exporta RolesService para uso em outros modulos.
+ */
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Role } from './entities/role.entity.js';
@@ -8,7 +12,7 @@ import { PermissionsModule } from '../permissions/permissions.module.js';
 @Module({
   imports: [
     TypeOrmModule.forFeature([Role]),
-    PermissionsModule,   // Importa para usar PermissionsService
+    PermissionsModule,   // Importa para injetar PermissionsService no RolesService
   ],
   controllers: [RolesController],
   providers: [RolesService],

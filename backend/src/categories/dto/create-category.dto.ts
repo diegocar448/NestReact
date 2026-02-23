@@ -1,3 +1,4 @@
+/** DTO de criacao de categoria — nome obrigatorio, descricao e status opcionais */
 import { IsBoolean, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 
 

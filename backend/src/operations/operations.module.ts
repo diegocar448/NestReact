@@ -1,3 +1,4 @@
+/** Modulo de Operacoes */
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Operation } from './entities/operation.entity.js';

@@ -1,3 +1,4 @@
+/** DTO de filtro de produtos — nome, categoria, status, faixa de preco e periodo */
 import {
     IsOptional,
     IsString,

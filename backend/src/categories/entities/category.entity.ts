@@ -1,3 +1,7 @@
+/**
+ * Entidade Category — Mapeia a tabela "categories".
+ * Relacao 1:N com Product (uma categoria tem varios produtos).
+ */
 import {
   Entity, PrimaryGeneratedColumn, Column,
   CreateDateColumn, UpdateDateColumn, OneToMany,
@@ -24,6 +28,7 @@ export class Category {
   @UpdateDateColumn()
   updatedAt: Date;
 
+  /** Relacao OneToMany: uma categoria pode ter varios produtos. Lado inverso (sem FK aqui) */
   @OneToMany(() => Product, (product) => product.category)
   products: Product[];
 }

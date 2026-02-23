@@ -1,3 +1,7 @@
+/**
+ * Service de Produtos — CRUD com filtros avancados (nome, categoria, preco, status, periodo).
+ * LEFT JOIN com category para incluir os dados da categoria na listagem.
+ */
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';

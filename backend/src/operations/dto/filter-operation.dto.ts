@@ -1,3 +1,4 @@
+/** DTO de filtro de operacoes — nome, status e periodo */
 import { IsOptional, IsString, IsDate } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto.js';

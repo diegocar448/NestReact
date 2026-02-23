@@ -1,3 +1,4 @@
+/** Controller de Produtos — GET acessivel por autenticados, CUD por admin/manager */
 import {
     Controller,
     Get,

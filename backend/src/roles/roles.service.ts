@@ -1,3 +1,8 @@
+/**
+ * Service de Roles — CRUD com associacao ManyToMany de permissoes.
+ * Usa PermissionsService.findByIds() para converter UUIDs em entidades Permission.
+ * Ao salvar, o TypeORM atualiza automaticamente a tabela pivot "role_permissions".
+ */
 import { Injectable, NotFoundException, ConflictException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -14,9 +19,10 @@ export class RolesService {
   constructor(
     @InjectRepository(Role)
     private readonly roleRepo: Repository<Role>,
-    private readonly permissionsService: PermissionsService,
+    private readonly permissionsService: PermissionsService, // Injetado do PermissionsModule
   ) {}
 
+  /** Lista roles com suas permissoes (LEFT JOIN) e paginacao */
   async findAll(query: FilterRoleDto): Promise<PaginatedResult<Role>> {
     const qb = this.roleRepo.createQueryBuilder('role')
       .leftJoinAndSelect('role.permissions', 'permission');
@@ -32,6 +38,7 @@ export class RolesService {
     return role;
   }
 
+  /** Cria role e associa permissoes. O .save() popula a tabela pivot automaticamente */
   async create(dto: CreateRoleDto): Promise<Role> {
     const exists = await this.roleRepo.findOne({ where: { name: dto.name } });
     if (exists) throw new ConflictException('Role com esse nome ja existe');
@@ -42,6 +49,7 @@ export class RolesService {
     return this.roleRepo.save(role);
   }
 
+  /** Atualiza role — permissionIds substitui TODAS as permissoes (array vazio remove todas) */
   async update(id: string, dto: UpdateRoleDto): Promise<Role> {
     const role = await this.findOne(id);
     if (dto.name && dto.name !== role.name) {

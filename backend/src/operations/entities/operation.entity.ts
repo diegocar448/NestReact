@@ -1,3 +1,4 @@
+/** Entidade Operation — Mapeia a tabela "operations". Entidade simples com nome e status (ativo/inativo) */
 import {
   Entity,
   PrimaryGeneratedColumn,

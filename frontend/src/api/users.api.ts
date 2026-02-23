@@ -1,3 +1,4 @@
+/** API de Usuarios — CRUD administrativo (requer role admin) */
 import api from './axios';
 import type { UserListItem, UpdateUserRequest, CreateUserRequest } from '../types/user.types';
 import type { PaginatedResponse } from '../types/common.types';

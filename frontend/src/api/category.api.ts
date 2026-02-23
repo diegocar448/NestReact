@@ -1,3 +1,4 @@
+/** API de Categorias — CRUD (CUD requer admin/manager) */
 import api from './axios';
 import type { Category, CreateCategoryRequest, UpdateCategoryRequest } from '../types/category.types';
 import type { PaginatedResponse } from '../types/common.types';

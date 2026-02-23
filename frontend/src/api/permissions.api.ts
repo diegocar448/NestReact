@@ -1,3 +1,4 @@
+/** API de Permissoes — CRUD (CUD requer admin). Nivel mais granular do ACL */
 import api from './axios';
 import type { Permission, CreatePermissionRequest, UpdatePermissionRequest } from '../types/permission.types';
 import type { PaginatedResponse } from '../types/common.types';

@@ -1,3 +1,8 @@
+/**
+ * DTO de criacao de produto — nome, preco e categoryId obrigatorios.
+ * @IsNumber({ maxDecimalPlaces: 2 }) permite no maximo 2 casas decimais.
+ * @Min(0) impede precos negativos.
+ */
 import {
     IsBoolean,
     IsNotEmpty,

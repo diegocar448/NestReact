@@ -1,3 +1,4 @@
+/** API de Produtos — CRUD (CUD requer admin/manager) */
 import api from './axios';
 import type { Product, CreateProductRequest, UpdateProductRequest } from '../types/product.types';
 import type { PaginatedResponse } from '../types/common.types';

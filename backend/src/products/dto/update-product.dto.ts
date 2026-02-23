@@ -1,3 +1,4 @@
+/** DTO de atualizacao de produto — todos os campos opcionais (PATCH) */
 import {
     IsBoolean,
     IsNumber,

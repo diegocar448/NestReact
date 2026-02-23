@@ -1,3 +1,4 @@
+/** Service de Operacoes — CRUD padrao com filtros por nome, status e periodo */
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';

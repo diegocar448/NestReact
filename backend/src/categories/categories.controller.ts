@@ -1,3 +1,4 @@
+/** Controller de Categorias — GET acessivel por autenticados, CUD por admin/manager */
 import { Controller, Get, Post, Patch, Delete, Param, Query, Body, ParseUUIDPipe } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { CategoriesService } from './categories.service.js';

@@ -1,3 +1,9 @@
+/**
+ * Entidade Product — Mapeia a tabela "products".
+ * Relacao N:1 com Category (ManyToOne): cada produto pertence a UMA categoria.
+ * @JoinColumn define a coluna FK "categoryId" nesta tabela.
+ * decimal(10,2) = ate 99999999.99 (10 digitos, 2 decimais).
+ */
 import {
     Entity,
     PrimaryGeneratedColumn,

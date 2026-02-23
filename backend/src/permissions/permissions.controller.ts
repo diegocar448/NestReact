@@ -1,3 +1,7 @@
+/**
+ * Controller de Permissoes — GET e acessivel por qualquer autenticado,
+ * mas POST/PATCH/DELETE exigem role 'admin'.
+ */
 import { Controller, Get, Post, Patch, Delete, Param, Query, Body } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { PermissionsService } from './permissions.service.js';
@@ -12,6 +16,7 @@ import { Roles } from '../common/decorators/roles.decorator.js';
 export class PermissionsController {
   constructor(private readonly permissionsService: PermissionsService) {}
 
+  /** GET /permissions — Listagem acessivel por qualquer autenticado */
   @Get()
   findAll(@Query() query: FilterPermissionDto) {
     return this.permissionsService.findAll(query);
@@ -22,6 +27,7 @@ export class PermissionsController {
     return this.permissionsService.findOne(id);
   }
 
+  /** POST /permissions — Somente admin pode criar permissoes */
   @Post()
   @Roles('admin')
   create(@Body() dto: CreatePermissionDto) {

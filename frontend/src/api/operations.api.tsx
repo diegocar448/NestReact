@@ -1,3 +1,4 @@
+/** API de Operacoes — CRUD (CUD requer admin/manager) */
 import api from './axios';
 import type { Operation, CreateOperationRequest, UpdateOperationRequest } from '../types/operation.types';
 import type { PaginatedResponse } from '../types/common.types';

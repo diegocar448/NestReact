@@ -1,3 +1,4 @@
+/** Controller de Operacoes — GET acessivel por autenticados, CUD por admin/manager */
 import { Controller, Get, Post, Patch, Delete, Param, Body, Query, ParseUUIDPipe } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { OperationsService } from './operations.service.js';

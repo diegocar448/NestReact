@@ -4,6 +4,98 @@ Tutorial passo a passo para construir uma aplicacao fullstack com **NestJS** (ba
 
 ---
 
+## Visao Geral da Arquitetura
+
+```
+┌─────────────────────────────────────────────────────────────────────┐
+│                        CLIENTE (Browser)                           │
+│                                                                     │
+│  React + Vite + MUI + React Router                                 │
+│  - SPA (Single Page Application)                                   │
+│  - Axios para chamadas HTTP                                        │
+│  - Context API para estado global (auth, tema)                     │
+│  - DataGrid do MUI com paginacao/ordenacao server-side             │
+│  - Guards de rota (PrivateRoute, RoleRoute)                        │
+│  - Porta: 5173                                                     │
+└────────────────────────────────┬────────────────────────────────────┘
+                                 │ HTTP (REST API)
+                                 │ Authorization: Bearer <JWT>
+                                 ▼
+┌─────────────────────────────────────────────────────────────────────┐
+│                        SERVIDOR (Backend)                          │
+│                                                                     │
+│  NestJS + TypeORM + Passport JWT                                   │
+│  - Arquitetura modular (cada dominio = 1 modulo NestJS)            │
+│  - Guards globais: JwtAuthGuard + RolesGuard                       │
+│  - Decorators customizados: @Public(), @Roles(), @Permissions()    │
+│  - Paginacao generica reutilizavel (QueryBuilder + helper)         │
+│  - Swagger para documentacao automatica da API                     │
+│  - Porta: 3000 | Prefixo: /api                                    │
+└────────────────────────────────┬────────────────────────────────────┘
+                                 │ TypeORM (SQL)
+                                 ▼
+┌─────────────────────────────────────────────────────────────────────┐
+│                        BANCO DE DADOS                              │
+│                                                                     │
+│  PostgreSQL 16 (Alpine)                                            │
+│  - 7 tabelas: users, roles, permissions, categories, products,     │
+│    operations + 2 tabelas pivot (user_roles, role_permissions)     │
+│  - UUIDs como chaves primarias                                     │
+│  - Porta: 5432                                                     │
+└─────────────────────────────────────────────────────────────────────┘
+```
+
+### Stack Tecnologica
+
+| Camada | Tecnologia | Versao | Funcao |
+|--------|-----------|--------|--------|
+| **Runtime** | Node.js | 20.x | Executa JavaScript/TypeScript no servidor |
+| **Backend Framework** | NestJS | 11.x | Framework opinado com injecao de dependencias, modulos e decorators |
+| **ORM** | TypeORM | 0.3.x | Mapeia classes TypeScript para tabelas SQL (entities -> tabelas) |
+| **Autenticacao** | Passport + JWT | - | Estrategia stateless: token assinado no login, validado a cada request |
+| **Hash de Senhas** | bcrypt | - | Algoritmo de hash adaptativo (custo 12 = ~250ms por hash) |
+| **Banco de Dados** | PostgreSQL | 16 | Banco relacional robusto com suporte a UUID, ILIKE, JSON |
+| **Frontend Framework** | React | 18.x | Biblioteca para construir interfaces com componentes reutilizaveis |
+| **Build Tool** | Vite | 5.x | Dev server com HMR (Hot Module Replacement) instantaneo |
+| **UI Library** | Material UI (MUI) | 5.x | Componentes prontos seguindo Material Design (Google) |
+| **HTTP Client** | Axios | 1.x | Cliente HTTP com interceptors para token JWT automatico |
+| **Roteamento** | React Router | 6.x | Roteamento SPA com suporte a nested routes e outlets |
+| **Containers** | Docker + Compose | - | Ambientes isolados e reproduziveis para cada servico |
+
+### Modelo RBAC (Role-Based Access Control)
+
+```
+                    ┌─────────────────┐
+                    │    USUARIO      │
+                    │                 │
+                    │ admin@example   │
+                    └────────┬────────┘
+                             │ tem N roles (ManyToMany)
+                             │ tabela pivot: user_roles
+                             ▼
+                    ┌─────────────────┐
+                    │     ROLE        │
+                    │                 │
+                    │   "admin"       │
+                    └────────┬────────┘
+                             │ tem N permissions (ManyToMany)
+                             │ tabela pivot: role_permissions
+                             ▼
+                    ┌─────────────────┐
+                    │   PERMISSION    │
+                    │                 │
+                    │ "users.create"  │
+                    │ "users.view"    │
+                    │ "users.edit"    │
+                    │ "users.delete"  │
+                    └─────────────────┘
+
+Resultado: Um usuario herda todas as permissions de todas as suas roles.
+O admin com role "admin" herda as 24 permissions (6 modulos x 4 acoes).
+```
+
+---
+
 ## Indice
 
 1. [Pre-requisitos](#1-pre-requisitos)
@@ -42,6 +134,7 @@ Tutorial passo a passo para construir uma aplicacao fullstack com **NestJS** (ba
 8. [Diagrama do Banco de Dados](#8-diagrama-do-banco-de-dados)
 9. [Endpoints da API](#9-endpoints-da-api)
 10. [Fluxo de Autenticacao e Autorizacao](#10-fluxo-de-autenticacao-e-autorizacao)
+11. [Solucao de Problemas (Troubleshooting)](#11-solucao-de-problemas-troubleshooting)
 
 ---
 
@@ -51,11 +144,11 @@ Instale as ferramentas abaixo antes de comecar:
 
 | Ferramenta | Versao minima | Para que serve |
 |------------|--------------|----------------|
-| **Node.js** | 20.x | Runtime JavaScript |
-| **npm** | 9.x | Gerenciador de pacotes |
-| **Docker** | 24.x | Containers |
-| **Docker Compose** | 2.x | Orquestracao de containers |
-| **Git** | 2.x | Controle de versao |
+| **Node.js** | 20.x | Runtime JavaScript — executa o codigo no servidor e ferramentas de build |
+| **npm** | 9.x | Gerenciador de pacotes — instala bibliotecas e gerencia dependencias |
+| **Docker** | 24.x | Containers — empacota aplicacoes em ambientes isolados e reproduziveis |
+| **Docker Compose** | 2.x | Orquestracao — define e executa multiplos containers com um unico comando |
+| **Git** | 2.x | Controle de versao — rastreia mudancas no codigo e permite colaboracao |
 
 Verifique as instalacoes:
 
@@ -72,53 +165,169 @@ docker compose version  # 2.x+
 
 ```
 nestreact/
-├── docker-compose.yml          # Orquestracao dos containers
-├── .env                        # Variaveis de ambiente
-├── .gitignore
+├── docker-compose.yml          # Define os 3 servicos: postgres, backend, frontend
+├── .env                        # Variaveis de ambiente (senhas, portas, secrets)
+├── .gitignore                  # Arquivos que o Git deve ignorar
+├── README.md                   # Este arquivo — documentacao completa do projeto
 │
-├── backend/                    # API NestJS
-│   ├── Dockerfile
-│   ├── package.json
-│   ├── tsconfig.json
-│   ├── nest-cli.json
+├── backend/                    # API NestJS (porta 3000)
+│   ├── Dockerfile              # Instrucoes para construir a imagem Docker do backend
+│   ├── package.json            # Dependencias e scripts npm do backend
+│   ├── tsconfig.json           # Configuracao do compilador TypeScript
+│   ├── nest-cli.json           # Configuracao do CLI do NestJS (plugins, build)
 │   └── src/
-│       ├── main.ts             # Ponto de entrada
-│       ├── app.module.ts       # Modulo raiz
+│       ├── main.ts             # PONTO DE ENTRADA — cria o app, configura Swagger, CORS, pipes
+│       ├── app.module.ts       # MODULO RAIZ — importa todos os modulos e registra guards globais
+│       │
 │       ├── config/
-│       │   └── database.config.ts
+│       │   └── database.config.ts    # Configuracao da conexao com PostgreSQL via TypeORM
+│       │
 │       ├── database/
-│       │   └── seed.ts         # Dados iniciais
-│       ├── common/             # Codigo compartilhado
-│       │   ├── decorators/     # @Public, @Roles, @Permissions
-│       │   ├── guards/         # JwtAuthGuard, RolesGuard
-│       │   ├── dto/            # PaginationQueryDto
-│       │   ├── helpers/        # paginate()
-│       │   └── interfaces/     # PaginatedResult
-│       ├── auth/               # Autenticacao JWT
-│       ├── users/              # CRUD de usuarios
-│       ├── roles/              # CRUD de roles
-│       ├── permissions/        # CRUD de permissoes
-│       ├── categories/         # CRUD de categorias
-│       ├── products/           # CRUD de produtos
-│       └── operations/         # CRUD de operacoes
+│       │   └── seed.ts               # Script standalone para popular o banco com dados iniciais
+│       │
+│       ├── common/                   # Codigo COMPARTILHADO usado por todos os modulos
+│       │   ├── decorators/           # Decorators customizados do NestJS
+│       │   │   ├── public.decorator.ts      # @Public() — marca rota como publica (sem JWT)
+│       │   │   ├── roles.decorator.ts       # @Roles('admin') — exige role especifica
+│       │   │   └── permissions.decorator.ts # @Permissions('users.create') — exige permission
+│       │   ├── guards/               # Implementam a logica de autenticacao/autorizacao
+│       │   │   ├── jwt-auth.guard.ts        # Valida JWT em toda request (exceto @Public)
+│       │   │   └── roles.guard.ts           # Verifica se user tem @Roles ou @Permissions exigidas
+│       │   ├── dto/
+│       │   │   └── pagination-query.dto.ts  # DTO base com page, limit, sortBy, sortOrder
+│       │   ├── helpers/
+│       │   │   └── pagination.helper.ts     # Funcao generica paginate() para QueryBuilder
+│       │   └── interfaces/
+│       │       └── paginated-result.interface.ts  # Tipo { data, total, page, limit, totalPages }
+│       │
+│       ├── auth/                     # AUTENTICACAO — login, registro, perfil
+│       │   ├── auth.module.ts        # Configura JWT (secret, expiracao) e Passport
+│       │   ├── auth.service.ts       # Logica: hash bcrypt, gerar JWT, validar credenciais
+│       │   ├── auth.controller.ts    # Rotas: POST /register, POST /login, GET /profile
+│       │   ├── dto/
+│       │   │   ├── login.dto.ts      # Validacao: email (IsEmail) + password (IsNotEmpty)
+│       │   │   └── register.dto.ts   # Validacao: name + email + password (MinLength 6)
+│       │   └── strategies/
+│       │       └── jwt.strategy.ts   # Extrai JWT do header, carrega user com roles+permissions
+│       │
+│       ├── users/                    # CRUD de usuarios (admin only)
+│       │   ├── users.module.ts
+│       │   ├── users.service.ts      # Hash de senha, soft delete, busca com permissions
+│       │   ├── users.controller.ts   # Todas as rotas exigem @Roles('admin')
+│       │   ├── dto/                  # CreateUserDto, UpdateUserDto, FilterUserDto
+│       │   └── entities/
+│       │       └── user.entity.ts    # Campos: name, email, password(hidden), isActive, roles(M2M)
+│       │
+│       ├── roles/                    # CRUD de roles (admin only para escrita)
+│       │   ├── roles.module.ts       # Importa PermissionsModule para associar permissions
+│       │   ├── roles.service.ts      # Associa permissionIds ao criar/atualizar role
+│       │   ├── roles.controller.ts
+│       │   ├── dto/
+│       │   └── entities/
+│       │       └── role.entity.ts    # Campos: name, description, permissions(M2M via JoinTable)
+│       │
+│       ├── permissions/              # CRUD de permissions (admin only para escrita)
+│       │   ├── permissions.module.ts
+│       │   ├── permissions.service.ts
+│       │   ├── permissions.controller.ts
+│       │   ├── dto/
+│       │   └── entities/
+│       │       └── permission.entity.ts  # Campos: name (ex: "users.create"), description
+│       │
+│       ├── categories/               # CRUD de categorias (admin/manager para escrita)
+│       │   ├── categories.module.ts
+│       │   ├── categories.service.ts # Filtros: name(ILIKE), isActive, datas
+│       │   ├── categories.controller.ts
+│       │   ├── dto/
+│       │   └── entities/
+│       │       └── category.entity.ts  # Campos: name, description, isActive, products(OneToMany)
+│       │
+│       ├── products/                 # CRUD de produtos (admin/manager para escrita)
+│       │   ├── products.module.ts    # Importa CategoriesModule para FK
+│       │   ├── products.service.ts   # Filtros: name, categoryId, priceMin/Max, isActive, datas
+│       │   ├── products.controller.ts
+│       │   ├── dto/
+│       │   └── entities/
+│       │       └── product.entity.ts # Campos: name, price, categoryId(FK), category(ManyToOne)
+│       │
+│       └── operations/               # CRUD de operacoes (admin/manager para escrita)
+│           ├── operations.module.ts
+│           ├── operations.service.ts # Modulo mais simples — sem relacoes
+│           ├── operations.controller.ts
+│           ├── dto/
+│           └── entities/
+│               └── operation.entity.ts  # Campos: name, status(boolean)
 │
-└── frontend/                   # SPA React
-    ├── Dockerfile
-    ├── package.json
-    ├── vite.config.ts
-    ├── index.html
+└── frontend/                   # SPA React (porta 5173)
+    ├── Dockerfile              # Instrucoes para construir a imagem Docker do frontend
+    ├── package.json            # Dependencias: React, MUI, Axios, React Router, Day.js
+    ├── vite.config.ts          # Config do Vite: porta 5173, host 0.0.0.0 (Docker)
+    ├── index.html              # HTML base — Vite injeta o bundle React aqui
     └── src/
-        ├── main.tsx            # Ponto de entrada
-        ├── App.tsx             # Rotas
-        ├── api/                # Servicos HTTP (axios)
-        ├── types/              # Tipagens TypeScript
-        ├── contexts/           # AuthContext, ThemeContext
-        ├── hooks/              # useAuth, useServerDataGrid
+        ├── main.tsx            # PONTO DE ENTRADA — monta providers (Theme, Auth, Router)
+        ├── App.tsx             # ROTAS — define todas as rotas com protecao por role
+        │
+        ├── api/                # Camada de comunicacao HTTP com o backend
+        │   ├── axios.ts        # Instancia Axios com baseURL + interceptors (token, 401)
+        │   ├── auth.api.ts     # authApi.login(), .register(), .getProfile()
+        │   ├── categories.api.ts
+        │   ├── products.api.ts
+        │   ├── operations.api.ts
+        │   ├── users.api.ts
+        │   ├── roles.api.ts
+        │   └── permissions.api.ts
+        │
+        ├── types/              # Tipagens TypeScript para cada modulo
+        │   ├── common.types.ts       # PaginatedResponse<T> — formato padrao de listagem
+        │   ├── auth.types.ts         # User, LoginRequest, RegisterRequest, AuthResponse
+        │   ├── category.types.ts
+        │   ├── product.types.ts
+        │   ├── operation.types.ts
+        │   ├── user.types.ts
+        │   ├── role.types.ts
+        │   └── permission.types.ts
+        │
+        ├── contexts/           # Estado global da aplicacao (Context API do React)
+        │   ├── AuthContext.tsx  # user, token, login(), logout(), hasRole(), hasPermission()
+        │   └── ThemeContext.tsx # Toggle dark/light mode
+        │
+        ├── hooks/              # Hooks customizados reutilizaveis
+        │   ├── useAuth.ts            # Atalho para useContext(AuthContext)
+        │   └── useServerDataGrid.ts  # Conecta MUI DataGrid com API paginada do backend
+        │
         ├── components/
-        │   ├── Guards/         # PrivateRoute, RoleRoute
-        │   ├── Layout/         # Header, Sidebar, MainLayout
-        │   └── Shared/         # ConfirmDialog
-        └── pages/              # Todas as paginas da aplicacao
+        │   ├── Guards/         # Componentes de protecao de rotas
+        │   │   ├── PrivateRoute.tsx   # Redireciona para /login se nao autenticado
+        │   │   └── RoleRoute.tsx      # Redireciona para / se nao tem a role exigida
+        │   ├── Layout/         # Estrutura visual da aplicacao
+        │   │   ├── Header.tsx         # AppBar com titulo, toggle tema e botao logout
+        │   │   ├── Sidebar.tsx        # Menu lateral com itens condicionais por role
+        │   │   └── MainLayout.tsx     # Wrapper: Header + Sidebar + Outlet (conteudo)
+        │   └── Shared/
+        │       └── ConfirmDialog.tsx  # Dialog reutilizavel "Deseja excluir?"
+        │
+        └── pages/              # Cada pagina da aplicacao
+            ├── Login.tsx
+            ├── Register.tsx
+            ├── Dashboard.tsx
+            ├── Categories/
+            │   ├── CategoriesList.tsx    # DataGrid + filtros + acoes
+            │   └── CategoryForm.tsx      # Formulario criar/editar
+            ├── Products/
+            │   ├── ProductsList.tsx
+            │   └── ProductForm.tsx
+            ├── Operations/
+            │   ├── OperationsList.tsx
+            │   └── OperationsForm.tsx
+            ├── Users/
+            │   ├── UsersList.tsx
+            │   └── UserForm.tsx
+            ├── Roles/
+            │   ├── RolesList.tsx
+            │   └── RoleForm.tsx         # Checkboxes agrupados por modulo
+            └── Permissions/
+                ├── PermissionsList.tsx
+                └── PermissionForm.tsx
 ```
 
 ---
@@ -127,52 +336,69 @@ nestreact/
 
 ### 3.1 Arquivo `.env` (raiz do projeto)
 
-Crie na raiz do projeto:
+Crie na raiz do projeto. Este arquivo contem TODAS as variaveis de ambiente usadas pelos containers:
 
 ```env
-DB_HOST=localhost
-DB_PORT=5432
-DB_USER=postgres
-DB_PASSWORD=postgres
-DB_NAME=nestreact
+# ========================================
+# BANCO DE DADOS — PostgreSQL
+# ========================================
+DB_HOST=localhost           # Hostname do Postgres (localhost para dev local, "postgres" dentro do Docker)
+DB_PORT=5432                # Porta padrao do PostgreSQL
+DB_USER=postgres            # Usuario do banco (NAO usar "postgres" em producao!)
+DB_PASSWORD=postgres        # Senha do banco (TROCAR em producao!)
+DB_NAME=nestreact           # Nome do banco de dados que sera criado automaticamente
 
-JWT_SECRET=nestreact-jwt-secret-change-in-production-2024
-JWT_EXPIRES_IN=1d
+# ========================================
+# AUTENTICACAO — JWT (JSON Web Token)
+# ========================================
+JWT_SECRET=nestreact-jwt-secret-change-in-production-2024   # Chave secreta para assinar tokens (TROCAR em producao!)
+JWT_EXPIRES_IN=1d           # Tempo de expiracao do token (1d = 1 dia, 1h = 1 hora, 30m = 30 minutos)
 
-BACKEND_PORT=3000
-VITE_API_URL=http://localhost:3000/api
+# ========================================
+# PORTAS E URLS
+# ========================================
+BACKEND_PORT=3000           # Porta do servidor NestJS
+VITE_API_URL=http://localhost:3000/api   # URL base da API usada pelo frontend (prefixo VITE_ obrigatorio)
 ```
+
+> **IMPORTANTE sobre `VITE_API_URL`**: O Vite so expoe variaveis de ambiente que comecam com `VITE_` para o frontend. Qualquer variavel sem esse prefixo nao sera acessivel no browser.
 
 ### 3.2 Arquivo `docker-compose.yml`
 
 ```yaml
-version: '3.8'
+version: '3.8'      # Versao do formato do Docker Compose
 
 services:
+  # ========================================
+  # SERVICO 1: Banco de Dados PostgreSQL
+  # ========================================
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16-alpine          # Imagem oficial do Postgres, versao Alpine (mais leve)
     environment:
-      POSTGRES_DB: ${DB_NAME:-nestreact}
-      POSTGRES_USER: ${DB_USER:-postgres}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+      POSTGRES_DB: ${DB_NAME:-nestreact}         # Cria o banco automaticamente ao iniciar
+      POSTGRES_USER: ${DB_USER:-postgres}        # Define o usuario admin do banco
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres} # Define a senha do usuario admin
     ports:
-      - '5432:5432'
+      - '5432:5432'                    # Mapeia porta do container para a maquina host
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql/data  # Volume nomeado — dados persistem mesmo recriando o container
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U ${DB_USER:-postgres}']
-      interval: 5s
-      timeout: 5s
-      retries: 5
+      test: ['CMD-SHELL', 'pg_isready -U ${DB_USER:-postgres}']  # Verifica se o Postgres esta pronto
+      interval: 5s       # Verifica a cada 5 segundos
+      timeout: 5s        # Timeout de cada verificacao
+      retries: 5         # Tenta 5 vezes antes de marcar como unhealthy
 
+  # ========================================
+  # SERVICO 2: Backend NestJS
+  # ========================================
   backend:
     build:
-      context: ./backend
+      context: ./backend             # Diretorio onde esta o Dockerfile do backend
       dockerfile: Dockerfile
     ports:
-      - '3000:3000'
+      - '3000:3000'                  # API acessivel em http://localhost:3000
     environment:
-      DB_HOST: postgres
+      DB_HOST: postgres              # Dentro do Docker, os containers se comunicam pelo nome do servico
       DB_PORT: 5432
       DB_USER: ${DB_USER:-postgres}
       DB_PASSWORD: ${DB_PASSWORD:-postgres}
@@ -181,44 +407,49 @@ services:
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-1d}
     depends_on:
       postgres:
-        condition: service_healthy
+        condition: service_healthy   # So inicia o backend APOS o Postgres estar healthy
     volumes:
-      - ./backend:/app
-      - /app/node_modules
+      - ./backend:/app               # Bind mount — codigo local reflete dentro do container (hot-reload)
+      - /app/node_modules            # Volume anonimo — evita sobrescrever node_modules do container
 
+  # ========================================
+  # SERVICO 3: Frontend React + Vite
+  # ========================================
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
     ports:
-      - '5173:5173'
+      - '5173:5173'                  # Dev server acessivel em http://localhost:5173
     environment:
-      VITE_API_URL: http://localhost:3000/api
+      VITE_API_URL: http://localhost:3000/api   # URL que o browser usa para chamar a API
     volumes:
       - ./frontend:/app
       - /app/node_modules
     depends_on:
-      - backend
+      - backend                      # So inicia apos o backend subir
 
 volumes:
-  pgdata:
+  pgdata:     # Volume nomeado para persistir dados do PostgreSQL entre restarts
 ```
 
 **O que cada servico faz:**
 
-- **postgres**: Banco de dados PostgreSQL 16. Os dados persistem no volume `pgdata`.
-- **backend**: API NestJS na porta 3000. Espera o postgres ficar healthy antes de subir.
-- **frontend**: SPA React na porta 5173. Depende do backend.
+- **postgres**: Banco de dados PostgreSQL 16. Os dados persistem no volume `pgdata` — mesmo que voce destrua e recrie o container, os dados permanecem.
+- **backend**: API NestJS na porta 3000. Usa `service_healthy` para garantir que o Postgres ja esta aceitando conexoes antes de subir.
+- **frontend**: SPA React na porta 5173. O Vite roda em modo dev com HMR (Hot Module Replacement) — qualquer mudanca no codigo atualiza o browser instantaneamente.
+
+> **Nota sobre `DB_HOST`**: No desenvolvimento local (sem Docker), o host eh `localhost`. Dentro do Docker Compose, os containers se comunicam pelo nome do servico (ex: `postgres`), que o Docker resolve automaticamente via DNS interno.
 
 ### 3.3 Arquivo `.gitignore`
 
 ```
-node_modules/
-dist/
-.env
-*.log
-.DS_Store
-coverage/
+node_modules/       # Dependencias instaladas (reinstaladas via npm install)
+dist/               # Build de producao (gerado via npm run build)
+.env                # Variaveis de ambiente com senhas (NUNCA commitar!)
+*.log               # Logs do npm e Node.js
+.DS_Store           # Metadados do macOS (irrelevantes para o projeto)
+coverage/           # Relatorios de cobertura de testes
 ```
 
 ---
@@ -229,106 +460,128 @@ coverage/
 
 ```bash
 # Instale o CLI do NestJS globalmente
+# O CLI fornece comandos como "nest new", "nest generate", "nest build"
 npm install -g @nestjs/cli
 
-# Crie o projeto backend
+# Crie o projeto backend com TypeScript strict mode e sem inicializar git (usamos o git da raiz)
 nest new backend --strict --skip-git
 
-# Entre na pasta
+# Entre na pasta do backend
 cd backend
 ```
 
 **Instale as dependencias do projeto:**
 
 ```bash
-# Producao
+# === DEPENDENCIAS DE PRODUCAO ===
+# @nestjs/config      -> Carrega variaveis de ambiente do .env (ConfigModule.forRoot())
+# @nestjs/typeorm      -> Integracao do NestJS com TypeORM (TypeOrmModule.forRoot())
+# typeorm              -> ORM que mapeia entities TypeScript para tabelas SQL
+# pg                   -> Driver PostgreSQL para Node.js (usado pelo TypeORM)
+# @nestjs/jwt          -> Modulo para gerar e validar tokens JWT
+# @nestjs/passport     -> Integracao do NestJS com Passport.js (estrategias de auth)
+# passport             -> Framework de autenticacao para Node.js
+# passport-jwt         -> Estrategia Passport para validar JWT em headers
+# @nestjs/swagger      -> Gera documentacao interativa da API (Swagger UI)
+# bcrypt               -> Hash de senhas com algoritmo adaptativo (seguro contra brute force)
+# class-transformer    -> Transforma objetos planos em instancias de classe (usado nos DTOs)
+# class-validator      -> Decorators de validacao (@IsEmail, @IsNotEmpty, @MinLength, etc.)
+# reflect-metadata     -> Necessario para decorators TypeScript funcionarem
+# rxjs                 -> Programacao reativa (dependencia interna do NestJS)
 npm install @nestjs/config @nestjs/typeorm typeorm pg \
   @nestjs/jwt @nestjs/passport passport passport-jwt \
   @nestjs/swagger bcrypt class-transformer class-validator \
   reflect-metadata rxjs
 
-# Desenvolvimento
+# === DEPENDENCIAS DE DESENVOLVIMENTO ===
+# @types/bcrypt        -> Tipagens TypeScript para a lib bcrypt
+# @types/passport-jwt  -> Tipagens TypeScript para passport-jwt
+# ts-node              -> Executa TypeScript diretamente (usado no seed e testes)
 npm install -D @types/bcrypt @types/passport-jwt ts-node
 ```
 
 **Dockerfile do backend** (`backend/Dockerfile`):
 
 ```dockerfile
-FROM node:20-alpine
-WORKDIR /app
-COPY package*.json ./
-RUN npm ci
-COPY . .
-CMD ["npm", "run", "start:dev"]
+FROM node:20-alpine    # Imagem base: Node.js 20 sobre Alpine Linux (imagem minima ~50MB)
+WORKDIR /app           # Define o diretorio de trabalho dentro do container
+COPY package*.json ./  # Copia package.json e package-lock.json (para cache de camadas Docker)
+RUN npm ci             # Instala dependencias de forma deterministica (usa package-lock.json)
+COPY . .               # Copia o restante do codigo
+CMD ["npm", "run", "start:dev"]  # Inicia o NestJS em modo desenvolvimento com hot-reload
 ```
+
+> **Por que `npm ci` e nao `npm install`?** O `ci` (clean install) eh mais rapido, usa exatamente as versoes do `package-lock.json`, e garante builds reproduziveis.
 
 **tsconfig.json** do backend:
 
 ```json
 {
   "compilerOptions": {
-    "module": "nodenext",
-    "moduleResolution": "nodenext",
-    "resolvePackageJsonExports": true,
-    "esModuleInterop": true,
-    "isolatedModules": true,
-    "declaration": true,
-    "removeComments": true,
-    "emitDecoratorMetadata": true,
-    "experimentalDecorators": true,
-    "allowSyntheticDefaultImports": true,
-    "target": "ES2023",
-    "sourceMap": true,
-    "outDir": "./dist",
-    "baseUrl": "./",
-    "incremental": true,
-    "skipLibCheck": true,
-    "strictNullChecks": true,
-    "forceConsistentCasingInFileNames": true,
-    "noImplicitAny": false,
-    "strictBindCallApply": false,
-    "noFallthroughCasesInSwitch": false
+    "module": "nodenext",               // Sistema de modulos do Node.js moderno (ESM + CJS)
+    "moduleResolution": "nodenext",     // Resolucao de modulos compativel com Node.js (exige .js nos imports)
+    "resolvePackageJsonExports": true,  // Respeita o campo "exports" dos package.json de bibliotecas
+    "esModuleInterop": true,            // Permite import padrao de modulos CommonJS (ex: import bcrypt from 'bcrypt')
+    "isolatedModules": true,            // Garante que cada arquivo pode ser transpilado individualmente
+    "declaration": true,                // Gera arquivos .d.ts com tipagens
+    "removeComments": true,             // Remove comentarios no JavaScript gerado
+    "emitDecoratorMetadata": true,      // ESSENCIAL para NestJS — emite metadados de decorators em runtime
+    "experimentalDecorators": true,     // ESSENCIAL para NestJS — habilita syntax de decorators (@Injectable, etc.)
+    "allowSyntheticDefaultImports": true, // Permite import default mesmo sem "default" export
+    "target": "ES2023",                 // Compila para ES2023 (Node 20 suporta nativamente)
+    "sourceMap": true,                  // Gera source maps para debug
+    "outDir": "./dist",                 // Diretorio de saida do build
+    "baseUrl": "./",                    // Base para resolucao de caminhos
+    "incremental": true,                // Compila apenas arquivos modificados (mais rapido)
+    "skipLibCheck": true,               // Pula verificacao de tipos em .d.ts (mais rapido)
+    "strictNullChecks": true,           // Trata null e undefined como tipos distintos
+    "forceConsistentCasingInFileNames": true, // Previne bugs de case-sensitivity em imports
+    "noImplicitAny": false,             // Permite variaveis sem tipo (tipagem gradual)
+    "strictBindCallApply": false,       // Nao verifica tipos em bind/call/apply
+    "noFallthroughCasesInSwitch": false  // Permite fallthrough em switch/case
   }
 }
 ```
 
-> **Nota**: Usamos `"module": "nodenext"` e `"moduleResolution": "nodenext"`, por isso todos os imports usam extensao `.js` (ex: `'./auth.module.js'`).
+> **IMPORTANTE sobre `"module": "nodenext"`**: Esta configuracao exige que todos os imports locais usem extensao `.js`, mesmo para arquivos `.ts`. Exemplo: `import { User } from './user.entity.js'`. Isso acontece porque o TypeScript compila `.ts` para `.js`, e o Node.js em modo ESM precisa da extensao real do arquivo em disco.
 
 **nest-cli.json**:
 
 ```json
 {
-  "$schema": "https://json.schemastore.org/nest-cli",
-  "collection": "@nestjs/schematics",
-  "sourceRoot": "src",
+  "$schema": "https://json.schemastore.org/nest-cli",    // Schema para autocomplete no editor
+  "collection": "@nestjs/schematics",                    // Schematics usados pelo "nest generate"
+  "sourceRoot": "src",                                    // Pasta raiz do codigo fonte
   "compilerOptions": {
-    "deleteOutDir": true,
-    "plugins": ["@nestjs/swagger"]
+    "deleteOutDir": true,                                 // Limpa a pasta dist/ antes de cada build
+    "plugins": ["@nestjs/swagger"]                        // Plugin que gera metadados do Swagger automaticamente
   }
 }
 ```
+
+> **Sobre o plugin `@nestjs/swagger`**: Este plugin analisa os DTOs e entities do projeto em tempo de compilacao e gera automaticamente a documentacao do Swagger. Sem ele, voce precisaria adicionar decorators `@ApiProperty()` em cada campo manualmente.
 
 **Adicionar a linha em scripts do package.json**:
 
 ```json
 "scripts": {
-    "build": "nest build",
-    "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
-    "start": "nest start",
-    "start:dev": "nest start --watch",
-    "start:debug": "nest start --debug --watch",
-    "start:prod": "node dist/main",
-    "lint": "eslint \"{src,apps,libs,test}/**/*.ts\" --fix",
-    "test": "jest",
-    "test:watch": "jest --watch",
-    "test:cov": "jest --coverage",
+    "build": "nest build",                           // Compila TypeScript para JavaScript em /dist
+    "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",  // Formata codigo com Prettier
+    "start": "nest start",                           // Inicia a aplicacao (sem watch)
+    "start:dev": "nest start --watch",               // Inicia com hot-reload (recompila ao salvar)
+    "start:debug": "nest start --debug --watch",     // Hot-reload + debug port (9229)
+    "start:prod": "node dist/main",                  // Producao: executa o JS compilado diretamente
+    "lint": "eslint \"{src,apps,libs,test}/**/*.ts\" --fix",  // Linter com auto-fix
+    "test": "jest",                                  // Executa testes unitarios
+    "test:watch": "jest --watch",                    // Testes com re-run automatico
+    "test:cov": "jest --coverage",                   // Testes com relatorio de cobertura
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
-    "test:e2e": "jest --config ./test/jest-e2e.json",
-    "seed": "npx tsx src/database/seed.ts"
+    "test:e2e": "jest --config ./test/jest-e2e.json", // Testes end-to-end
+    "seed": "npx tsx src/database/seed.ts"           // Popula o banco com dados iniciais (usa tsx para compatibilidade)
   },
 ```
 
-
+> **Por que `npx tsx` e nao `ts-node`?** O `tsx` lida melhor com projetos que usam `moduleResolution: "nodenext"` e imports com extensao `.js`. O `ts-node` tem problemas conhecidos com essa configuracao.
 
 ### 4.2 Configuracao do banco de dados
 
@@ -337,38 +590,61 @@ Crie `src/config/database.config.ts`:
 ```typescript
 import { TypeOrmModuleOptions } from '@nestjs/typeorm';
 
+/**
+ * Retorna as opcoes de conexao com o banco de dados PostgreSQL.
+ *
+ * COMO FUNCIONA:
+ * - O NestJS chama esta funcao no AppModule via TypeOrmModule.forRoot()
+ * - O TypeORM usa essas opcoes para criar um pool de conexoes com o Postgres
+ * - As variaveis de ambiente vem do .env (via ConfigModule) ou do docker-compose.yml
+ *
+ * OPCOES IMPORTANTES:
+ * - autoLoadEntities: true  -> Nao precisa listar entities manualmente; o TypeORM
+ *   descobre automaticamente as entities registradas em cada modulo via
+ *   TypeOrmModule.forFeature([Entity])
+ * - synchronize: true -> Cria/altera tabelas automaticamente baseado nas entities.
+ *   NUNCA use em producao — use migrations para controle seguro do schema.
+ */
 export const databaseConfig = (): TypeOrmModuleOptions => ({
-  type: 'postgres',
-  host: process.env.DB_HOST || 'localhost',
-  port: parseInt(process.env.DB_PORT || '5432', 10),
-  username: process.env.DB_USER || 'postgres',
-  password: process.env.DB_PASSWORD || 'postgres',
-  database: process.env.DB_NAME || 'nestreact',
-  autoLoadEntities: true,   // Carrega entidades automaticamente dos modulos
-  synchronize: true,         // Cria/atualiza tabelas automaticamente (desabilitar em producao!)
+  type: 'postgres',                                    // Driver do banco de dados
+  host: process.env.DB_HOST || 'localhost',            // Hostname (localhost ou nome do container Docker)
+  port: parseInt(process.env.DB_PORT || '5432', 10),   // Porta do Postgres (parseInt converte string -> number)
+  username: process.env.DB_USER || 'postgres',         // Usuario do banco
+  password: process.env.DB_PASSWORD || 'postgres',     // Senha do banco
+  database: process.env.DB_NAME || 'nestreact',        // Nome do banco de dados
+  autoLoadEntities: true,   // Descobre entities dos modulos automaticamente
+  synchronize: true,         // Sincroniza schema com entities (APENAS em desenvolvimento!)
 });
 ```
 
-**O que cada opcao faz:**
-
-- `autoLoadEntities: true` — O TypeORM descobre as entidades registradas nos modulos via `TypeOrmModule.forFeature()`.
-- `synchronize: true` — Cria as tabelas e colunas automaticamente a partir das entidades. **Nunca use em producao** (use migrations).
-
 ### 4.3 Modulo Common (helpers, DTOs, interfaces)
 
-Este modulo contem codigo reutilizado em todos os outros modulos.
+Este modulo contem codigo reutilizado em TODOS os outros modulos. Ele nao eh um modulo NestJS registrado no `AppModule` — sao apenas arquivos utilitarios importados diretamente.
 
 #### 4.3.1 Interface `PaginatedResult`
 
 Crie `src/common/interfaces/paginated-result.interface.ts`:
 
 ```typescript
+/**
+ * Interface generica para respostas paginadas da API.
+ * O tipo generico <T> representa o tipo da entidade retornada.
+ *
+ * Exemplo de resposta:
+ * {
+ *   "data": [{ id: "...", name: "Eletronicos" }, ...],   // Itens da pagina atual
+ *   "total": 50,          // Total de registros no banco (todas as paginas)
+ *   "page": 1,            // Pagina atual
+ *   "limit": 10,          // Itens por pagina
+ *   "totalPages": 5       // Total de paginas (Math.ceil(total / limit))
+ * }
+ */
 export interface PaginatedResult<T> {
-  data: T[];
-  total: number;
-  page: number;
-  limit: number;
-  totalPages: number;
+  data: T[];         // Array de itens da pagina atual
+  total: number;     // Contagem total de registros que atendem aos filtros
+  page: number;      // Numero da pagina atual (base 1)
+  limit: number;     // Quantidade de itens por pagina
+  totalPages: number; // Total de paginas disponiveis
 }
 ```
 
@@ -380,34 +656,42 @@ Crie `src/common/dto/pagination-query.dto.ts`:
 import { IsOptional, IsInt, Min, Max, IsString, IsIn } from 'class-validator';
 import { Type } from 'class-transformer';
 
+/**
+ * DTO base para paginacao, ordenacao e limite.
+ * Todos os DTOs de filtro estendem esta classe para herdar esses campos.
+ *
+ * USO:
+ *   GET /api/categories?page=2&limit=20&sortBy=name&sortOrder=ASC
+ *
+ * COMO FUNCIONA:
+ * - O ValidationPipe do NestJS (configurado no main.ts) valida e transforma
+ *   os query params automaticamente usando os decorators abaixo.
+ * - @Type(() => Number) converte a string "2" (query param) para o numero 2.
+ * - Valores default garantem que a API funciona mesmo sem parametros.
+ */
 export class PaginationQueryDto {
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  page?: number = 1;
+  @IsOptional()                    // Campo nao obrigatorio
+  @Type(() => Number)              // Converte string -> number (query params sempre chegam como string)
+  @IsInt()                         // Deve ser inteiro (nao aceita 1.5)
+  @Min(1)                          // Minimo: pagina 1
+  page?: number = 1;               // Default: primeira pagina
 
   @IsOptional()
   @Type(() => Number)
   @IsInt()
-  @Min(1)
-  @Max(100)
-  limit?: number = 10;
+  @Min(1)                          // Minimo: 1 item por pagina
+  @Max(100)                        // Maximo: 100 itens por pagina (protege contra abuso)
+  limit?: number = 10;             // Default: 10 itens por pagina
 
   @IsOptional()
   @IsString()
-  sortBy?: string = 'createdAt';
+  sortBy?: string = 'createdAt';   // Default: ordenar por data de criacao
 
   @IsOptional()
-  @IsIn(['ASC', 'DESC'])
-  sortOrder?: 'ASC' | 'DESC' = 'DESC';
+  @IsIn(['ASC', 'DESC'])           // So aceita ASC ou DESC (case-sensitive)
+  sortOrder?: 'ASC' | 'DESC' = 'DESC';  // Default: mais recentes primeiro
 }
 ```
-
-**Explicacao:**
-
-- `@Type(() => Number)` — Converte strings de query params para numeros (`?page=2` vira `page: 2`).
-- Valores default: pagina 1, limite 10, ordenar por `createdAt` descendente.
 
 #### 4.3.3 Helper `paginate()`
 
@@ -418,46 +702,85 @@ import { ObjectLiteral, SelectQueryBuilder } from 'typeorm';
 import { PaginationQueryDto } from '../dto/pagination-query.dto.js';
 import { PaginatedResult } from '../interfaces/paginated-result.interface.js';
 
+/**
+ * Funcao generica de paginacao que funciona com QUALQUER entidade.
+ *
+ * COMO FUNCIONA:
+ * 1. Recebe um QueryBuilder ja construido (com filtros WHERE aplicados pelo service)
+ * 2. Aplica ordenacao (ORDER BY), offset (SKIP) e limite (TAKE)
+ * 3. Executa a query com getManyAndCount() que retorna [dados, total] em uma unica query SQL
+ * 4. Retorna o resultado no formato PaginatedResult
+ *
+ * EXEMPLO DE USO no service:
+ *   const qb = this.categoryRepo.createQueryBuilder('category');
+ *   qb.andWhere('category.name ILIKE :name', { name: '%elet%' });
+ *   return paginate(qb, query, 'category');
+ *
+ * SQL GERADO (exemplo):
+ *   SELECT * FROM categories WHERE name ILIKE '%elet%'
+ *   ORDER BY category.createdAt DESC
+ *   LIMIT 10 OFFSET 0
+ *
+ * @param qb - QueryBuilder com filtros ja aplicados
+ * @param query - Parametros de paginacao (page, limit, sortBy, sortOrder)
+ * @param alias - Alias da tabela no QueryBuilder (ex: 'category', 'product')
+ */
 export async function paginate<T extends ObjectLiteral>(
   qb: SelectQueryBuilder<T>,
   query: PaginationQueryDto,
   alias: string,
 ): Promise<PaginatedResult<T>> {
-  const page = query.page ?? 1;
-  const limit = query.limit ?? 10;
-  const sortBy = query.sortBy ?? 'createdAt';
-  const sortOrder = query.sortOrder ?? 'DESC';
+  const page = query.page ?? 1;                   // Pagina atual (default 1)
+  const limit = query.limit ?? 10;                // Itens por pagina (default 10)
+  const sortBy = query.sortBy ?? 'createdAt';     // Campo de ordenacao
+  const sortOrder = query.sortOrder ?? 'DESC';    // Direcao da ordenacao
 
-  qb.orderBy(`${alias}.${sortBy}`, sortOrder);
-  qb.skip((page - 1) * limit);
-  qb.take(limit);
+  qb.orderBy(`${alias}.${sortBy}`, sortOrder);    // ORDER BY category.createdAt DESC
+  qb.skip((page - 1) * limit);                    // OFFSET: pula itens das paginas anteriores
+  qb.take(limit);                                 // LIMIT: pega N itens
 
+  // getManyAndCount() executa 2 queries em uma:
+  // 1. SELECT ... LIMIT ... OFFSET ... (dados da pagina)
+  // 2. SELECT COUNT(*) (total de registros)
   const [data, total] = await qb.getManyAndCount();
 
   return {
-    data,
-    total,
-    page,
-    limit,
-    totalPages: Math.ceil(total / limit),
+    data,                                          // Itens da pagina atual
+    total,                                         // Total absoluto de registros
+    page,                                          // Pagina atual
+    limit,                                         // Itens por pagina
+    totalPages: Math.ceil(total / limit),          // Total de paginas (arredonda pra cima)
   };
 }
 ```
 
-**Como funciona:** Recebe um QueryBuilder do TypeORM, aplica paginacao e ordenacao, retorna dados + metadados.
+#### 4.3.4 Decorators customizados
 
-#### 4.3.4 Decorators
+**O que sao decorators?** Sao funcoes especiais do TypeScript que adicionam metadados a classes, metodos ou propriedades. O NestJS usa esses metadados em runtime para tomar decisoes (ex: esta rota eh publica? Que roles sao necessarias?).
 
 Crie `src/common/decorators/public.decorator.ts`:
 
 ```typescript
 import { SetMetadata } from '@nestjs/common';
 
+// Chave usada para armazenar e recuperar o metadado no Reflector
 export const IS_PUBLIC_KEY = 'isPublic';
+
+/**
+ * Decorator @Public() — marca uma rota como PUBLICA (nao exige JWT).
+ *
+ * COMO FUNCIONA:
+ * 1. @Public() chama SetMetadata('isPublic', true) no metodo do controller
+ * 2. O JwtAuthGuard verifica esse metadado usando o Reflector
+ * 3. Se isPublic === true, o guard permite acesso sem token JWT
+ *
+ * EXEMPLO:
+ *   @Public()
+ *   @Post('login')
+ *   login() { ... }    // Esta rota NAO exige autenticacao
+ */
 export const Public = () => SetMetadata(IS_PUBLIC_KEY, true);
 ```
-
-Rotas marcadas com `@Public()` nao exigem autenticacao JWT.
 
 Crie `src/common/decorators/roles.decorator.ts`:
 
@@ -465,10 +788,22 @@ Crie `src/common/decorators/roles.decorator.ts`:
 import { SetMetadata } from '@nestjs/common';
 
 export const ROLES_KEY = 'roles';
+
+/**
+ * Decorator @Roles() — exige que o usuario tenha pelo menos UMA das roles especificadas.
+ *
+ * LOGICA: OR (basta ter uma)
+ *   @Roles('admin', 'manager')  -> Aceita admin OU manager
+ *
+ * O RolesGuard verifica esse metadado e compara com as roles do usuario logado.
+ *
+ * EXEMPLO:
+ *   @Roles('admin')
+ *   @Delete(':id')
+ *   remove() { ... }    // Somente admin pode deletar
+ */
 export const Roles = (...roles: string[]) => SetMetadata(ROLES_KEY, roles);
 ```
-
-Uso: `@Roles('admin')` — exige que o usuario tenha a role `admin`.
 
 Crie `src/common/decorators/permissions.decorator.ts`:
 
@@ -476,14 +811,29 @@ Crie `src/common/decorators/permissions.decorator.ts`:
 import { SetMetadata } from '@nestjs/common';
 
 export const PERMISSIONS_KEY = 'permissions';
+
+/**
+ * Decorator @Permissions() — exige que o usuario tenha pelo menos UMA das permissions.
+ *
+ * LOGICA: OR (basta ter uma)
+ *   @Permissions('categories.create', 'categories.edit')  -> Aceita qualquer uma
+ *
+ * Diferenca entre @Roles e @Permissions:
+ * - @Roles verifica o NOME da role (ex: 'admin')
+ * - @Permissions verifica permissions individuais (ex: 'categories.create')
+ * - @Permissions eh mais granular e flexivel
+ *
+ * EXEMPLO:
+ *   @Permissions('products.create')
+ *   @Post()
+ *   create() { ... }    // Qualquer usuario com permission 'products.create'
+ */
 export const Permissions = (...permissions: string[]) => SetMetadata(PERMISSIONS_KEY, permissions);
 ```
 
-Uso: `@Permissions('categories.create')` — exige que o usuario tenha a permissao `categories.create`.
-
 ### 4.4 Modulo de Permissions
 
-Permissions sao as unidades atomicas de autorizacao (ex: `categories.view`, `products.create`).
+Permissions sao as **unidades atomicas de autorizacao**. Cada permission representa uma acao especifica em um modulo (ex: `categories.view`, `products.create`, `users.delete`). Permissions sao agrupadas em Roles.
 
 #### Entity
 
@@ -498,21 +848,37 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 
-@Entity('permissions')
+/**
+ * Entidade Permission — representa uma permissao no sistema.
+ *
+ * TABELA: permissions
+ * COLUNAS: id (UUID), name (unico), description, createdAt, updatedAt
+ *
+ * CONVENCAO DE NOMES:
+ * O nome segue o padrao "modulo.acao":
+ *   - categories.view    -> Pode ver categorias
+ *   - categories.create  -> Pode criar categorias
+ *   - users.delete       -> Pode deletar usuarios
+ *
+ * RELACOES:
+ * - ManyToMany com Role (via tabela pivot role_permissions)
+ *   A relacao eh definida na entity Role, nao aqui.
+ */
+@Entity('permissions')       // Nome da tabela no banco de dados
 export class Permission {
-  @PrimaryGeneratedColumn('uuid')
+  @PrimaryGeneratedColumn('uuid')    // Gera UUID v4 automaticamente (ex: "a1b2c3d4-...")
   id: string;
 
-  @Column({ type: 'varchar', length: 100, unique: true })
-  name: string;
+  @Column({ type: 'varchar', length: 100, unique: true })  // Nome unico, max 100 caracteres
+  name: string;              // Ex: "categories.create"
 
-  @Column({ type: 'varchar', length: 255, nullable: true })
-  description: string;
+  @Column({ type: 'varchar', length: 255, nullable: true })  // Descricao opcional
+  description: string;       // Ex: "Criar categorias"
 
-  @CreateDateColumn()
+  @CreateDateColumn()        // Preenchido automaticamente pelo TypeORM ao inserir
   createdAt: Date;
 
-  @UpdateDateColumn()
+  @UpdateDateColumn()        // Atualizado automaticamente pelo TypeORM ao salvar
   updatedAt: Date;
 }
 ```
@@ -524,16 +890,33 @@ Crie `src/permissions/dto/create-permission.dto.ts`:
 ```typescript
 import { IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 
+/**
+ * DTO para criacao de permission.
+ *
+ * O QUE EH UM DTO?
+ * Data Transfer Object — define o formato dos dados que a API aceita.
+ * Os decorators de validacao (@IsNotEmpty, @IsString, etc.) sao verificados
+ * automaticamente pelo ValidationPipe configurado no main.ts.
+ *
+ * Se o body enviado nao atende as validacoes, o NestJS retorna 400 Bad Request
+ * com uma lista detalhada dos erros.
+ *
+ * BODY ESPERADO:
+ * {
+ *   "name": "reports.view",              // Obrigatorio
+ *   "description": "Visualizar relatorios"  // Opcional
+ * }
+ */
 export class CreatePermissionDto {
-  @IsNotEmpty()
-  @IsString()
-  @MaxLength(100)
+  @IsNotEmpty()           // Nao pode ser vazio ("" ou null)
+  @IsString()             // Deve ser uma string
+  @MaxLength(100)         // Maximo 100 caracteres (compativel com a coluna VARCHAR(100))
   name: string;
 
-  @IsOptional()
+  @IsOptional()           // Campo nao obrigatorio
   @IsString()
-  @MaxLength(255)
-  description?: string;
+  @MaxLength(255)         // Maximo 255 caracteres
+  description?: string;   // O "?" indica que a propriedade pode ser undefined
 }
 ```
 
@@ -543,10 +926,19 @@ Crie `src/permissions/dto/update-permission.dto.ts`:
 import { PartialType } from '@nestjs/swagger';
 import { CreatePermissionDto } from './create-permission.dto.js';
 
+/**
+ * DTO para atualizacao de permission.
+ *
+ * PartialType(CreatePermissionDto) faz MAGICA:
+ * - Pega todos os campos do CreatePermissionDto
+ * - Torna TODOS opcionais (adiciona @IsOptional em cada um)
+ * - Preserva todas as outras validacoes (@IsString, @MaxLength, etc.)
+ *
+ * Resultado: voce pode enviar { "name": "novo.nome" } sem description,
+ * ou { "description": "nova desc" } sem name, ou ambos.
+ */
 export class UpdatePermissionDto extends PartialType(CreatePermissionDto) {}
 ```
-
-`PartialType` torna todos os campos opcionais automaticamente.
 
 Crie `src/permissions/dto/filter-permission.dto.ts`:
 
@@ -554,10 +946,20 @@ Crie `src/permissions/dto/filter-permission.dto.ts`:
 import { IsOptional, IsString } from 'class-validator';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto.js';
 
+/**
+ * DTO para filtros de busca de permissions.
+ * Estende PaginationQueryDto para herdar: page, limit, sortBy, sortOrder.
+ *
+ * QUERY PARAMS:
+ *   GET /api/permissions?name=users&page=1&limit=10&sortBy=name&sortOrder=ASC
+ *
+ * O campo "name" filtra por ILIKE (case-insensitive, match parcial):
+ *   name=users -> encontra "users.view", "users.create", "users.edit", etc.
+ */
 export class FilterPermissionDto extends PaginationQueryDto {
   @IsOptional()
   @IsString()
-  name?: string;
+  name?: string;   // Filtro parcial por nome (ILIKE '%valor%')
 }
 ```
 
@@ -576,50 +978,109 @@ import { FilterPermissionDto } from './dto/filter-permission.dto.js';
 import { paginate } from '../common/helpers/pagination.helper.js';
 import type { PaginatedResult } from '../common/interfaces/paginated-result.interface.js';
 
+/**
+ * Service de Permissions — contem toda a logica de negocio.
+ *
+ * @Injectable() marca a classe para o sistema de injecao de dependencias do NestJS.
+ * O NestJS cria UMA instancia (singleton) e a injeta onde for solicitada.
+ *
+ * PADRAO USADO:
+ * Controller -> Service -> Repository -> Banco
+ * - Controller: recebe HTTP request, delega para o service
+ * - Service: aplica logica de negocio, usa o repository
+ * - Repository: executa queries SQL via TypeORM
+ */
 @Injectable()
 export class PermissionsService {
   constructor(
+    // @InjectRepository(Permission) injeta o Repository do TypeORM para a entity Permission.
+    // O Repository fornece metodos prontos: find(), findOne(), save(), remove(), createQueryBuilder()
     @InjectRepository(Permission)
     private readonly permissionRepo: Repository<Permission>,
   ) {}
 
+  /**
+   * Lista permissions com paginacao e filtro por nome.
+   *
+   * COMO FUNCIONA:
+   * 1. Cria um QueryBuilder (permite construir SQL de forma programatica)
+   * 2. Se o filtro "name" foi enviado, adiciona WHERE com ILIKE (busca parcial, case-insensitive)
+   * 3. Delega paginacao para o helper paginate()
+   *
+   * SQL GERADO (exemplo com filtro):
+   *   SELECT * FROM permissions
+   *   WHERE name ILIKE '%users%'
+   *   ORDER BY createdAt DESC
+   *   LIMIT 10 OFFSET 0
+   */
   async findAll(query: FilterPermissionDto): Promise<PaginatedResult<Permission>> {
     const qb = this.permissionRepo.createQueryBuilder('permission');
+
+    // Filtro parcial por nome: "users" encontra "users.view", "users.create", etc.
     if (query.name) {
       qb.andWhere('permission.name ILIKE :name', { name: `%${query.name}%` });
     }
+
     return paginate(qb, query, 'permission');
   }
 
+  /**
+   * Busca UMA permission por ID.
+   * Lanca NotFoundException (HTTP 404) se nao encontrar.
+   */
   async findOne(id: string): Promise<Permission> {
     const permission = await this.permissionRepo.findOne({ where: { id } });
     if (!permission) throw new NotFoundException('Permissao nao encontrada');
     return permission;
   }
 
+  /**
+   * Busca multiplas permissions por IDs.
+   * Usado pelo RolesService para associar permissions a uma role.
+   */
   async findByIds(ids: string[]): Promise<Permission[]> {
     return this.permissionRepo.findByIds(ids);
   }
 
+  /**
+   * Cria uma nova permission.
+   * Verifica duplicidade de nome antes de criar (ConflictException = HTTP 409).
+   */
   async create(dto: CreatePermissionDto): Promise<Permission> {
+    // Verifica se ja existe permission com esse nome
     const exists = await this.permissionRepo.findOne({ where: { name: dto.name } });
     if (exists) throw new ConflictException('Permissao com esse nome ja existe');
+
+    // create() cria a instancia em memoria (nao salva no banco)
     const permission = this.permissionRepo.create(dto);
+    // save() persiste no banco e retorna a entity com ID gerado
     return this.permissionRepo.save(permission);
   }
 
+  /**
+   * Atualiza uma permission existente.
+   * Verifica se o novo nome ja existe em outra permission.
+   */
   async update(id: string, dto: UpdatePermissionDto): Promise<Permission> {
-    const permission = await this.findOne(id);
+    const permission = await this.findOne(id);   // Lanca 404 se nao existir
+
+    // Se o nome esta sendo alterado, verifica duplicidade
     if (dto.name && dto.name !== permission.name) {
       const exists = await this.permissionRepo.findOne({ where: { name: dto.name } });
       if (exists) throw new ConflictException('Permissao com esse nome ja existe');
     }
+
+    // Object.assign copia as propriedades do dto para a entity
     Object.assign(permission, dto);
     return this.permissionRepo.save(permission);
   }
 
+  /**
+   * Remove uma permission do banco.
+   * ATENCAO: Isso tambem remove as relacoes na tabela pivot role_permissions.
+   */
   async remove(id: string): Promise<void> {
-    const permission = await this.findOne(id);
+    const permission = await this.findOne(id);   // Lanca 404 se nao existir
     await this.permissionRepo.remove(permission);
   }
 }
@@ -638,34 +1099,58 @@ import { UpdatePermissionDto } from './dto/update-permission.dto.js';
 import { FilterPermissionDto } from './dto/filter-permission.dto.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
 
+/**
+ * Controller de Permissions — define as rotas HTTP e delega para o service.
+ *
+ * DECORATORS DE CLASSE:
+ * - @ApiTags('Permissions')  -> Agrupa no Swagger sob a tag "Permissions"
+ * - @ApiBearerAuth()         -> Mostra o icone de cadeado no Swagger (requer JWT)
+ * - @Controller('permissions') -> Todas as rotas comecam com /api/permissions
+ *                                (o prefixo /api vem do setGlobalPrefix no main.ts)
+ *
+ * ACESSO:
+ * - GET (listagem e detalhe): qualquer usuario AUTENTICADO pode acessar
+ * - POST, PATCH, DELETE: somente usuarios com role 'admin'
+ */
 @ApiTags('Permissions')
 @ApiBearerAuth()
 @Controller('permissions')
 export class PermissionsController {
+  // O NestJS injeta automaticamente a instancia do PermissionsService
   constructor(private readonly permissionsService: PermissionsService) {}
 
+  // GET /api/permissions?page=1&limit=10&name=users
+  // @Query() extrai e valida os query params usando o FilterPermissionDto
   @Get()
   findAll(@Query() query: FilterPermissionDto) {
     return this.permissionsService.findAll(query);
   }
 
+  // GET /api/permissions/a1b2c3d4-...
+  // @Param('id') extrai o parametro :id da URL
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.permissionsService.findOne(id);
   }
 
+  // POST /api/permissions   Body: { name: "...", description: "..." }
+  // @Roles('admin') -> Somente admin pode criar permissions
+  // @Body() extrai e valida o body da request usando o CreatePermissionDto
   @Post()
   @Roles('admin')
   create(@Body() dto: CreatePermissionDto) {
     return this.permissionsService.create(dto);
   }
 
+  // PATCH /api/permissions/a1b2c3d4-...   Body: { name: "..." }
+  // PATCH (nao PUT) porque aceita atualizacao parcial
   @Patch(':id')
   @Roles('admin')
   update(@Param('id') id: string, @Body() dto: UpdatePermissionDto) {
     return this.permissionsService.update(id, dto);
   }
 
+  // DELETE /api/permissions/a1b2c3d4-...
   @Delete(':id')
   @Roles('admin')
   remove(@Param('id') id: string) {
@@ -685,18 +1170,36 @@ import { Permission } from './entities/permission.entity.js';
 import { PermissionsService } from './permissions.service.js';
 import { PermissionsController } from './permissions.controller.js';
 
+/**
+ * Modulo de Permissions — encapsula entity, service e controller.
+ *
+ * CONCEITO DE MODULO NO NESTJS:
+ * Cada modulo eh uma unidade autonoma que agrupa:
+ * - imports: modulos/entities que este modulo precisa
+ * - controllers: rotas HTTP que este modulo expoe
+ * - providers: services/logica de negocio
+ * - exports: o que este modulo disponibiliza para OUTROS modulos
+ *
+ * TypeOrmModule.forFeature([Permission]):
+ *   Registra a entity Permission no escopo deste modulo.
+ *   Isso permite injetar Repository<Permission> no service via @InjectRepository().
+ *
+ * exports: [PermissionsService]:
+ *   Permite que o modulo de Roles importe este modulo e use o PermissionsService
+ *   para buscar permissions ao criar/atualizar roles.
+ */
 @Module({
-  imports: [TypeOrmModule.forFeature([Permission])],
-  controllers: [PermissionsController],
-  providers: [PermissionsService],
-  exports: [PermissionsService],  // Exporta para o modulo de Roles usar
+  imports: [TypeOrmModule.forFeature([Permission])],  // Registra entity para Repository
+  controllers: [PermissionsController],                // Rotas HTTP
+  providers: [PermissionsService],                     // Logica de negocio
+  exports: [PermissionsService],                       // Exporta para outros modulos usarem
 })
 export class PermissionsModule {}
 ```
 
 ### 4.5 Modulo de Roles
 
-Roles agrupam permissions. Um usuario pode ter varias roles (many-to-many).
+Roles agrupam permissions. Um usuario pode ter varias roles (many-to-many). Exemplo: a role "admin" tem 24 permissions, a role "manager" tem 12.
 
 #### Entity
 
@@ -714,24 +1217,41 @@ import {
 } from 'typeorm';
 import { Permission } from '../../permissions/entities/permission.entity.js';
 
+/**
+ * Entidade Role — representa um papel/funcao no sistema.
+ *
+ * TABELA: roles
+ * RELACAO: ManyToMany com Permission (tabela pivot: role_permissions)
+ *
+ * CONCEITO @JoinTable:
+ * - Define QUEM eh o "dono" da relacao ManyToMany
+ * - Cria a tabela pivot automaticamente com as colunas definidas
+ * - Ao salvar uma Role com permissions, o TypeORM insere na tabela pivot automaticamente
+ * - A tabela pivot role_permissions contem apenas 2 colunas: role_id e permission_id
+ *
+ * CONCEITO eager vs lazy:
+ * - eager: true  -> Carrega as permissions SEMPRE que buscar uma role (mais queries)
+ * - eager: false -> Carrega as permissions SOMENTE quando solicitado (leftJoinAndSelect)
+ * - Usamos false para evitar queries desnecessarias na listagem
+ */
 @Entity('roles')
 export class Role {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
   @Column({ type: 'varchar', length: 100, unique: true })
-  name: string;
+  name: string;                    // Ex: "admin", "manager", "user"
 
   @Column({ type: 'varchar', length: 255, nullable: true })
-  description: string;
+  description: string;             // Ex: "Administrador com acesso total"
 
-  @ManyToMany(() => Permission, { eager: false })
+  @ManyToMany(() => Permission, { eager: false })   // Relacao N:N com Permission (carrega sob demanda)
   @JoinTable({
-    name: 'role_permissions',        // Nome da tabela pivot
-    joinColumn: { name: 'role_id', referencedColumnName: 'id' },
-    inverseJoinColumn: { name: 'permission_id', referencedColumnName: 'id' },
+    name: 'role_permissions',                        // Nome da tabela pivot no banco
+    joinColumn: { name: 'role_id', referencedColumnName: 'id' },          // FK desta entity (Role)
+    inverseJoinColumn: { name: 'permission_id', referencedColumnName: 'id' },  // FK da outra entity (Permission)
   })
-  permissions: Permission[];
+  permissions: Permission[];       // Array de permissions associadas a esta role
 
   @CreateDateColumn()
   createdAt: Date;
@@ -741,10 +1261,6 @@ export class Role {
 }
 ```
 
-**Conceito importante — `@JoinTable` e tabela pivot:**
-
-A relacao `ManyToMany` entre `Role` e `Permission` cria a tabela `role_permissions` com duas colunas: `role_id` e `permission_id`. Isso permite que uma role tenha N permissions e uma permission esteja em N roles.
-
 #### DTOs
 
 Crie `src/roles/dto/create-role.dto.ts`:
@@ -752,6 +1268,21 @@ Crie `src/roles/dto/create-role.dto.ts`:
 ```typescript
 import { IsArray, IsNotEmpty, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 
+/**
+ * DTO para criacao de role.
+ *
+ * BODY ESPERADO:
+ * {
+ *   "name": "viewer",                                        // Obrigatorio
+ *   "description": "Somente visualizacao",                  // Opcional
+ *   "permissionIds": ["uuid-1", "uuid-2", "uuid-3"]        // Opcional — IDs das permissions
+ * }
+ *
+ * NOTA sobre permissionIds:
+ * Enviamos IDs (strings UUID) e nao objetos Permission completos.
+ * O service busca as permissions pelo ID e associa via TypeORM.
+ * @IsUUID('4', { each: true }) valida que CADA item do array eh um UUID v4.
+ */
 export class CreateRoleDto {
   @IsNotEmpty()
   @IsString()
@@ -764,9 +1295,9 @@ export class CreateRoleDto {
   description?: string;
 
   @IsOptional()
-  @IsArray()
-  @IsUUID('4', { each: true })
-  permissionIds?: string[];
+  @IsArray()                          // Deve ser um array
+  @IsUUID('4', { each: true })        // Cada elemento do array deve ser UUID v4
+  permissionIds?: string[];            // Array de IDs de permissions a associar
 }
 ```
 
@@ -776,6 +1307,7 @@ Crie `src/roles/dto/update-role.dto.ts`:
 import { PartialType } from '@nestjs/swagger';
 import { CreateRoleDto } from './create-role.dto.js';
 
+// Todos os campos do CreateRoleDto se tornam opcionais
 export class UpdateRoleDto extends PartialType(CreateRoleDto) {}
 ```
 
@@ -785,10 +1317,11 @@ Crie `src/roles/dto/filter-role.dto.ts`:
 import { IsOptional, IsString } from 'class-validator';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto.js';
 
+// Herda page, limit, sortBy, sortOrder e adiciona filtro por nome
 export class FilterRoleDto extends PaginationQueryDto {
   @IsOptional()
   @IsString()
-  name?: string;
+  name?: string;       // Filtro parcial por nome (ILIKE)
 }
 ```
 
@@ -813,12 +1346,20 @@ export class RolesService {
   constructor(
     @InjectRepository(Role)
     private readonly roleRepo: Repository<Role>,
+
+    // PermissionsService eh injetado porque precisamos buscar permissions por ID
+    // ao criar/atualizar roles. Isso so funciona porque o RolesModule importa o PermissionsModule.
     private readonly permissionsService: PermissionsService,
   ) {}
 
+  /**
+   * Lista roles com suas permissions.
+   * leftJoinAndSelect carrega as permissions de cada role na mesma query.
+   */
   async findAll(query: FilterRoleDto): Promise<PaginatedResult<Role>> {
     const qb = this.roleRepo.createQueryBuilder('role')
-      .leftJoinAndSelect('role.permissions', 'permission');
+      .leftJoinAndSelect('role.permissions', 'permission');   // JOIN com tabela pivot + permissions
+
     if (query.name) {
       qb.andWhere('role.name ILIKE :name', { name: `%${query.name}%` });
     }
@@ -826,40 +1367,63 @@ export class RolesService {
   }
 
   async findOne(id: string): Promise<Role> {
-    const role = await this.roleRepo.findOne({ where: { id }, relations: ['permissions'] });
+    const role = await this.roleRepo.findOne({
+      where: { id },
+      relations: ['permissions'],     // Carrega permissions via relacao definida na entity
+    });
     if (!role) throw new NotFoundException('Role nao encontrada');
     return role;
   }
 
+  /**
+   * Cria uma role e associa permissions.
+   *
+   * FLUXO:
+   * 1. Verifica se ja existe role com o mesmo nome
+   * 2. Cria a entity Role com nome e descricao
+   * 3. Se permissionIds foi enviado, busca as permissions no banco
+   * 4. Associa as permissions a role
+   * 5. save() persiste a role E insere na tabela pivot role_permissions
+   */
   async create(dto: CreateRoleDto): Promise<Role> {
     const exists = await this.roleRepo.findOne({ where: { name: dto.name } });
     if (exists) throw new ConflictException('Role com esse nome ja existe');
+
     const role = this.roleRepo.create({ name: dto.name, description: dto.description });
+
+    // Se enviou permissionIds, busca as entities Permission correspondentes
     if (dto.permissionIds?.length) {
       role.permissions = await this.permissionsService.findByIds(dto.permissionIds);
     }
+
+    // save() insere na tabela "roles" E na tabela pivot "role_permissions"
     return this.roleRepo.save(role);
   }
 
   async update(id: string, dto: UpdateRoleDto): Promise<Role> {
     const role = await this.findOne(id);
+
     if (dto.name && dto.name !== role.name) {
       const exists = await this.roleRepo.findOne({ where: { name: dto.name } });
       if (exists) throw new ConflictException('Role com esse nome ja existe');
     }
+
     if (dto.name !== undefined) role.name = dto.name;
     if (dto.description !== undefined) role.description = dto.description;
+
+    // Se permissionIds foi enviado (mesmo que array vazio), atualiza as associacoes
     if (dto.permissionIds !== undefined) {
       role.permissions = dto.permissionIds.length
-        ? await this.permissionsService.findByIds(dto.permissionIds)
-        : [];
+        ? await this.permissionsService.findByIds(dto.permissionIds)   // Novas permissions
+        : [];   // Array vazio = remove todas as permissions da role
     }
+
     return this.roleRepo.save(role);
   }
 
   async remove(id: string): Promise<void> {
     const role = await this.findOne(id);
-    await this.roleRepo.remove(role);
+    await this.roleRepo.remove(role);   // Remove a role E as relacoes na tabela pivot
   }
 }
 ```
@@ -877,6 +1441,8 @@ import { UpdateRoleDto } from './dto/update-role.dto.js';
 import { FilterRoleDto } from './dto/filter-role.dto.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
 
+// Mesmo padrao do PermissionsController:
+// GET = qualquer autenticado | POST/PATCH/DELETE = admin only
 @ApiTags('Roles')
 @ApiBearerAuth()
 @Controller('roles')
@@ -927,12 +1493,12 @@ import { PermissionsModule } from '../permissions/permissions.module.js';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Role]),
-    PermissionsModule,   // Importa para usar PermissionsService
+    TypeOrmModule.forFeature([Role]),   // Registra entity Role para injecao de Repository
+    PermissionsModule,                  // Importa para poder usar PermissionsService (findByIds)
   ],
   controllers: [RolesController],
   providers: [RolesService],
-  exports: [RolesService],
+  exports: [RolesService],             // Exporta para o modulo de Users poder usar
 })
 export class RolesModule {}
 ```
@@ -955,6 +1521,17 @@ import {
 } from 'typeorm';
 import { Role } from '../../roles/entities/role.entity.js';
 
+/**
+ * Entidade User — representa um usuario do sistema.
+ *
+ * TABELA: users
+ * RELACAO: ManyToMany com Role (tabela pivot: user_roles)
+ *
+ * DESTAQUES:
+ * - password com select: false -> Nunca retorna em queries normais (seguranca)
+ * - isActive: boolean -> Usado para soft delete (desativar ao inves de excluir)
+ * - roles: ManyToMany -> Um usuario pode ter N roles simultaneamente
+ */
 @Entity('users')
 export class User {
   @PrimaryGeneratedColumn('uuid')
@@ -964,21 +1541,23 @@ export class User {
   name: string;
 
   @Column({ type: 'varchar', unique: true, length: 255 })
-  email: string;
+  email: string;                   // Unique = nao permite emails duplicados
 
   @Column({ type: 'varchar', select: false })
   password: string;
+  // select: false -> O TypeORM NUNCA inclui este campo em SELECT automaticos.
+  // Para incluir (ex: no login), use: .addSelect('user.password') no QueryBuilder
 
   @Column({ type: 'boolean', default: true })
-  isActive: boolean;
+  isActive: boolean;               // Soft delete: false = conta desativada
 
   @ManyToMany(() => Role, { eager: false })
   @JoinTable({
-    name: 'user_roles',              // Tabela pivot
+    name: 'user_roles',            // Tabela pivot: user_roles (user_id, role_id)
     joinColumn: { name: 'user_id', referencedColumnName: 'id' },
     inverseJoinColumn: { name: 'role_id', referencedColumnName: 'id' },
   })
-  roles: Role[];
+  roles: Role[];                   // Roles do usuario (admin, manager, user, etc.)
 
   @CreateDateColumn()
   createdAt: Date;
@@ -988,11 +1567,6 @@ export class User {
 }
 ```
 
-**Pontos importantes:**
-
-- `select: false` no `password` — Nunca retorna a senha em queries normais. Precisamos usar `addSelect('user.password')` quando necessario (no login).
-- `@JoinTable({ name: 'user_roles' })` — Cria a tabela pivot `user_roles`.
-
 #### DTOs
 
 Crie `src/users/dto/create-user.dto.ts`:
@@ -1000,23 +1574,32 @@ Crie `src/users/dto/create-user.dto.ts`:
 ```typescript
 import { IsArray, IsEmail, IsNotEmpty, IsOptional, IsString, IsUUID, MinLength } from 'class-validator';
 
+/**
+ * BODY ESPERADO:
+ * {
+ *   "name": "Novo Usuario",
+ *   "email": "novo@example.com",
+ *   "password": "123456",          // MinLength(6) — minimo 6 caracteres
+ *   "roleIds": ["uuid-da-role"]    // Opcional — IDs das roles a atribuir
+ * }
+ */
 export class CreateUserDto {
   @IsNotEmpty()
   @IsString()
   name: string;
 
   @IsNotEmpty()
-  @IsEmail()
+  @IsEmail()          // Valida formato de email (ex: user@domain.com)
   email: string;
 
   @IsNotEmpty()
   @IsString()
-  @MinLength(6)
+  @MinLength(6)       // Senha minima de 6 caracteres
   password: string;
 
   @IsOptional()
   @IsArray()
-  @IsUUID('4', { each: true })
+  @IsUUID('4', { each: true })   // Cada item deve ser UUID v4
   roleIds?: string[];
 }
 ```
@@ -1026,6 +1609,11 @@ Crie `src/users/dto/update-user.dto.ts`:
 ```typescript
 import { IsArray, IsBoolean, IsOptional, IsString, IsUUID } from 'class-validator';
 
+/**
+ * DTO para atualizacao de usuario.
+ * NAO inclui email e password (nao podem ser alterados por esta rota).
+ * Para trocar senha, seria necessario criar uma rota separada (nao implementada).
+ */
 export class UpdateUserDto {
   @IsOptional()
   @IsString()
@@ -1033,12 +1621,12 @@ export class UpdateUserDto {
 
   @IsOptional()
   @IsBoolean()
-  isActive?: boolean;
+  isActive?: boolean;      // Permite ativar/desativar usuario
 
   @IsOptional()
   @IsArray()
   @IsUUID('4', { each: true })
-  roleIds?: string[];
+  roleIds?: string[];      // Permite trocar as roles do usuario
 }
 ```
 
@@ -1049,6 +1637,19 @@ import { IsOptional, IsString, IsDate } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto.js';
 
+/**
+ * DTO de filtros de busca de usuarios.
+ *
+ * QUERY PARAMS (todos opcionais):
+ *   GET /api/users?name=admin&email=example&role=admin&isActive=true&page=1
+ *
+ * @Transform para isActive:
+ *   Query params sempre chegam como string. O @Transform converte a string "true"
+ *   para o boolean true. Necessario porque @IsBoolean() rejeitaria a string "true".
+ *
+ * @Type(() => Date) para datas:
+ *   Converte strings ISO (ex: "2024-01-01") para objetos Date do JavaScript.
+ */
 export class FilterUserDto extends PaginationQueryDto {
   @IsOptional()
   @IsString()
@@ -1060,21 +1661,21 @@ export class FilterUserDto extends PaginationQueryDto {
 
   @IsOptional()
   @IsString()
-  role?: string;
+  role?: string;         // Filtra por nome de role (ex: "admin")
 
   @IsOptional()
-  @Transform(({ value }) => value === 'true')
+  @Transform(({ value }) => value === 'true')   // "true" -> true, qualquer outra coisa -> false
   isActive?: boolean;
 
   @IsOptional()
-  @Type(() => Date)
+  @Type(() => Date)      // Converte string ISO -> Date
   @IsDate()
-  createdAtFrom?: Date;
+  createdAtFrom?: Date;  // Filtro: criados A PARTIR desta data
 
   @IsOptional()
   @Type(() => Date)
   @IsDate()
-  createdAtTo?: Date;
+  createdAtTo?: Date;    // Filtro: criados ATE esta data
 }
 ```
 
@@ -1100,34 +1701,60 @@ export class UsersService {
   constructor(
     @InjectRepository(User)
     private readonly usersRepository: Repository<User>,
+
     @InjectRepository(Role)
     private readonly roleRepository: Repository<Role>,
   ) {}
 
+  /**
+   * Cria um novo usuario com senha hash e roles opcionais.
+   *
+   * FLUXO:
+   * 1. Verifica se o email ja esta em uso (ConflictException = HTTP 409)
+   * 2. Faz hash da senha com bcrypt (custo 12 = ~250ms, seguro contra brute force)
+   * 3. Cria a entity User com os dados + hash
+   * 4. Se roleIds foi enviado, busca e associa as roles
+   * 5. Salva no banco e remove a senha do retorno
+   *
+   * SOBRE bcrypt.hash(password, 12):
+   * - O numero 12 eh o "custo" (salt rounds)
+   * - Cada incremento DOBRA o tempo de processamento
+   * - 10 = ~10ms | 12 = ~250ms | 14 = ~1s
+   * - Custo 12 eh um bom equilíbrio entre seguranca e performance
+   */
   async create(dto: CreateUserDto): Promise<User> {
+    // Verifica duplicidade de email
     const exists = await this.usersRepository.findOne({ where: { email: dto.email } });
     if (exists) throw new ConflictException('Email already in use');
 
+    // Hash da senha — NUNCA armazene senhas em texto puro!
     const hashedPassword = await bcrypt.hash(dto.password, 12);
+
     const user = this.usersRepository.create({
       name: dto.name,
       email: dto.email,
-      password: hashedPassword,
+      password: hashedPassword,       // Armazena o HASH, nao a senha original
     });
 
+    // Associa roles se foram enviadas
     if (dto.roleIds?.length) {
       user.roles = await this.roleRepository.findByIds(dto.roleIds);
     }
 
     const saved = await this.usersRepository.save(user);
-    delete (saved as any).password;
+    delete (saved as any).password;   // Remove senha do objeto retornado (seguranca)
     return saved;
   }
 
+  /**
+   * Lista usuarios com filtros e paginacao.
+   * leftJoinAndSelect carrega as roles de cada usuario.
+   */
   async findAll(filter: FilterUserDto): Promise<PaginatedResult<User>> {
     const qb = this.usersRepository.createQueryBuilder('user')
-      .leftJoinAndSelect('user.roles', 'role');
+      .leftJoinAndSelect('user.roles', 'role');    // JOIN com tabela pivot + roles
 
+    // Aplicacao condicional de filtros (cada IF adiciona uma clausula WHERE)
     if (filter.name) qb.andWhere('user.name ILIKE :name', { name: `%${filter.name}%` });
     if (filter.email) qb.andWhere('user.email ILIKE :email', { email: `%${filter.email}%` });
     if (filter.role) qb.andWhere('role.name = :roleName', { roleName: filter.role });
@@ -1138,21 +1765,41 @@ export class UsersService {
     return paginate(qb, filter, 'user');
   }
 
+  /**
+   * Busca um usuario por ID com roles e permissions (2 niveis de relacao).
+   */
   async findOne(id: string): Promise<User> {
     const user = await this.usersRepository.findOne({
       where: { id },
-      relations: ['roles', 'roles.permissions'],
+      relations: ['roles', 'roles.permissions'],   // Carrega roles E as permissions de cada role
     });
     if (!user) throw new NotFoundException('User not found');
     return user;
   }
 
+  /**
+   * Busca usuario por email COM password e todas as permissions.
+   * Usado APENAS no login (AuthService) e no JwtStrategy.
+   *
+   * COMO FUNCIONA:
+   * - .addSelect('user.password') -> Inclui o campo password (normalmente excluido por select: false)
+   * - leftJoinAndSelect encadeado -> Carrega user -> roles -> permissions em UMA query
+   *
+   * SQL GERADO:
+   *   SELECT user.*, user.password, role.*, permission.*
+   *   FROM users user
+   *   LEFT JOIN user_roles ur ON ur.user_id = user.id
+   *   LEFT JOIN roles role ON role.id = ur.role_id
+   *   LEFT JOIN role_permissions rp ON rp.role_id = role.id
+   *   LEFT JOIN permissions permission ON permission.id = rp.permission_id
+   *   WHERE user.email = 'admin@example.com'
+   */
   async findByEmailWithPermissions(email: string): Promise<User | null> {
     return this.usersRepository
       .createQueryBuilder('user')
-      .addSelect('user.password')           // Inclui password (normalmente excluido)
-      .leftJoinAndSelect('user.roles', 'role')
-      .leftJoinAndSelect('role.permissions', 'permission')
+      .addSelect('user.password')                        // Inclui password (excluido por padrao)
+      .leftJoinAndSelect('user.roles', 'role')           // JOIN user -> roles
+      .leftJoinAndSelect('role.permissions', 'permission') // JOIN roles -> permissions
       .where('user.email = :email', { email })
       .getOne();
   }
@@ -1169,15 +1816,17 @@ export class UsersService {
     return this.usersRepository.save(user);
   }
 
+  /**
+   * SOFT DELETE — nao remove o usuario do banco, apenas desativa.
+   * Isso preserva dados historicos (logs, relacoes, etc.).
+   */
   async remove(id: string): Promise<void> {
     const user = await this.findOne(id);
-    user.isActive = false;         // Soft delete — apenas desativa
-    await this.usersRepository.save(user);
+    user.isActive = false;                   // Marca como inativo
+    await this.usersRepository.save(user);   // Salva a alteracao
   }
 }
 ```
-
-**Ponto de destaque — `findByEmailWithPermissions`:** Usa QueryBuilder para carregar `user -> roles -> permissions` em uma unica query, incluindo o campo password. Usado no login e no JwtStrategy.
 
 #### Controller
 
@@ -1192,6 +1841,12 @@ import { UpdateUserDto } from './dto/update-user.dto.js';
 import { FilterUserDto } from './dto/filter-user.dto.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
 
+/**
+ * Controller de Users — SOMENTE admin pode acessar TODAS as rotas.
+ *
+ * ParseUUIDPipe: valida que o :id na URL eh um UUID valido.
+ * Se nao for UUID, retorna 400 Bad Request antes mesmo de chamar o service.
+ */
 @ApiTags('users')
 @ApiBearerAuth()
 @Controller('users')
@@ -1199,20 +1854,20 @@ export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 
   @Post()
-  @Roles('admin')
+  @Roles('admin')       // Somente admin pode criar usuarios
   create(@Body() dto: CreateUserDto) {
     return this.usersService.create(dto);
   }
 
   @Get()
-  @Roles('admin')
+  @Roles('admin')       // Somente admin pode listar usuarios
   findAll(@Query() filter: FilterUserDto) {
     return this.usersService.findAll(filter);
   }
 
   @Get(':id')
   @Roles('admin')
-  findOne(@Param('id', ParseUUIDPipe) id: string) {
+  findOne(@Param('id', ParseUUIDPipe) id: string) {    // ParseUUIDPipe valida formato UUID
     return this.usersService.findOne(id);
   }
 
@@ -1225,7 +1880,7 @@ export class UsersController {
   @Delete(':id')
   @Roles('admin')
   remove(@Param('id', ParseUUIDPipe) id: string) {
-    return this.usersService.remove(id);
+    return this.usersService.remove(id);   // Soft delete (desativa)
   }
 }
 ```
@@ -1243,15 +1898,17 @@ import { UsersService } from './users.service.js';
 import { UsersController } from './users.controller.js';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([User, Role])],
+  imports: [TypeOrmModule.forFeature([User, Role])],   // Registra AMBAS entities (User e Role)
   controllers: [UsersController],
   providers: [UsersService],
-  exports: [UsersService],
+  exports: [UsersService],       // Exporta para o AuthModule usar (login, registro)
 })
 export class UsersModule {}
 ```
 
 ### 4.7 Modulo de Auth (JWT)
+
+O modulo de autenticacao implementa o fluxo de login/registro usando **JWT (JSON Web Token)**. Tokens sao **stateless** — o servidor nao armazena sessoes, cada request carrega seu proprio token.
 
 #### DTOs
 
@@ -1260,9 +1917,10 @@ Crie `src/auth/dto/login.dto.ts`:
 ```typescript
 import { IsEmail, IsNotEmpty, IsString } from 'class-validator';
 
+// Body: { "email": "admin@example.com", "password": "123456" }
 export class LoginDto {
-  @IsEmail()
-  @IsNotEmpty()
+  @IsEmail()       // Valida formato de email
+  @IsNotEmpty()    // Nao pode ser vazio
   email: string;
 
   @IsString()
@@ -1276,6 +1934,7 @@ Crie `src/auth/dto/register.dto.ts`:
 ```typescript
 import { IsEmail, IsNotEmpty, IsString, MinLength } from 'class-validator';
 
+// Body: { "name": "Novo", "email": "novo@example.com", "password": "123456" }
 export class RegisterDto {
   @IsNotEmpty()
   @IsString()
@@ -1286,7 +1945,7 @@ export class RegisterDto {
   email: string;
 
   @IsString()
-  @MinLength(6)
+  @MinLength(6)     // Senha minima de 6 caracteres
   password: string;
 }
 ```
@@ -1301,47 +1960,74 @@ import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { UsersService } from '../../users/users.service.js';
 
+/**
+ * Interface do payload armazenado DENTRO do token JWT.
+ * Quando geramos o JWT no login, incluimos { sub: userId, email: userEmail }.
+ */
 interface JwtPayload {
-  sub: string;
+  sub: string;     // "sub" (subject) eh uma convencao JWT para o ID do usuario
   email: string;
 }
 
+/**
+ * JwtStrategy — executada automaticamente em TODA request autenticada.
+ *
+ * FLUXO COMPLETO:
+ * 1. Cliente envia: Authorization: Bearer eyJhbGciOiJIUzI1NiIs...
+ * 2. ExtractJwt.fromAuthHeaderAsBearerToken() extrai o token do header
+ * 3. Passport verifica a assinatura do token com o secretOrKey
+ * 4. Se o token eh valido, chama validate() com o payload decodificado
+ * 5. validate() carrega o usuario COMPLETO do banco (com roles e permissions)
+ * 6. O objeto retornado por validate() eh colocado em req.user
+ * 7. O RolesGuard usa req.user para verificar @Roles() e @Permissions()
+ */
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
   constructor(private readonly usersService: UsersService) {
     super({
-      jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
-      ignoreExpiration: false,
-      secretOrKey: process.env.JWT_SECRET || 'nestreact-jwt-secret',
+      jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),  // Extrai JWT do header Authorization
+      ignoreExpiration: false,                                     // Rejeita tokens expirados
+      secretOrKey: process.env.JWT_SECRET || 'nestreact-jwt-secret',  // Chave para verificar assinatura
     });
   }
 
+  /**
+   * Chamado APOS o Passport validar a assinatura do JWT.
+   * Recebe o payload decodificado e deve retornar o objeto que sera req.user.
+   *
+   * IMPORTANTE: Aqui carregamos as permissions "frescas" do banco a cada request.
+   * Isso significa que se um admin alterar as permissions de um usuario,
+   * a mudanca tem efeito IMEDIATO (nao precisa fazer novo login).
+   */
   async validate(payload: JwtPayload) {
+    // Busca usuario com TODAS as roles e permissions
     const user = await this.usersService.findByEmailWithPermissions(payload.email);
+
+    // Se o usuario nao existe ou foi desativado, rejeita o token
     if (!user || !user.isActive) {
       throw new UnauthorizedException();
     }
 
-    // Flatten permissions from all roles into a single array
+    // "Flatten" das permissions: extrai de todas as roles em um unico Set (sem duplicatas)
+    // Ex: admin tem role "admin" com 24 permissions -> Set com 24 nomes unicos
     const permissions = new Set<string>();
     user.roles?.forEach((role) => {
       role.permissions?.forEach((perm) => {
-        permissions.add(perm.name);
+        permissions.add(perm.name);     // Ex: "categories.create"
       });
     });
 
+    // Este objeto sera acessivel como req.user em controllers e guards
     return {
       id: user.id,
       email: user.email,
       name: user.name,
-      roles: user.roles || [],
-      permissions: Array.from(permissions),
+      roles: user.roles || [],                    // Array de objetos Role
+      permissions: Array.from(permissions),        // Array de strings ["categories.create", ...]
     };
   }
 }
 ```
-
-**Fluxo:** Cada request com JWT valido passa por `validate()`. Ele carrega o usuario com todas as roles e permissions, e coloca tudo em `req.user`.
 
 #### Service
 
@@ -1358,10 +2044,14 @@ import { RegisterDto } from './dto/register.dto.js';
 @Injectable()
 export class AuthService {
   constructor(
-    private readonly usersService: UsersService,
-    private readonly jwtService: JwtService,
+    private readonly usersService: UsersService,  // Para criar/buscar usuarios
+    private readonly jwtService: JwtService,       // Para gerar tokens JWT
   ) {}
 
+  /**
+   * Registra um novo usuario.
+   * Delega a criacao para UsersService (que faz o hash da senha).
+   */
   async register(dto: RegisterDto) {
     const user = await this.usersService.create({
       name: dto.name,
@@ -1371,20 +2061,47 @@ export class AuthService {
     return { id: user.id, name: user.name, email: user.email, roles: user.roles || [] };
   }
 
+  /**
+   * Autentica o usuario e retorna um JWT.
+   *
+   * FLUXO:
+   * 1. Busca usuario por email (incluindo password e permissions)
+   * 2. Se nao existe -> 401 Unauthorized (mensagem generica por seguranca)
+   * 3. Se esta desativado -> 401 Unauthorized
+   * 4. Compara a senha enviada com o hash armazenado via bcrypt.compare()
+   * 5. Se invalida -> 401 Unauthorized
+   * 6. Gera JWT com payload { sub: userId, email }
+   * 7. Retorna o token para o frontend armazenar
+   *
+   * NOTA DE SEGURANCA:
+   * A mensagem "Invalid credentials" eh GENERICA de proposito.
+   * Nunca diga "Email nao encontrado" ou "Senha incorreta" separadamente,
+   * pois isso permite enumerar emails validos.
+   */
   async login(dto: LoginDto) {
     const user = await this.usersService.findByEmailWithPermissions(dto.email);
     if (!user) throw new UnauthorizedException('Invalid credentials');
     if (!user.isActive) throw new UnauthorizedException('Account is deactivated');
 
+    // bcrypt.compare() compara a senha em texto puro com o hash armazenado
     const passwordValid = await bcrypt.compare(dto.password, user.password);
     if (!passwordValid) throw new UnauthorizedException('Invalid credentials');
 
+    // Payload do JWT — informacoes minimas para identificar o usuario
     const payload = { sub: user.id, email: user.email };
+
+    // jwtService.sign() gera o token assinado (header.payload.signature)
     return { accessToken: this.jwtService.sign(payload) };
   }
 
+  /**
+   * Retorna o perfil do usuario logado com roles e permissions.
+   * Chamado pela rota GET /auth/profile.
+   */
   async getProfile(userId: string) {
     const user = await this.usersService.findOne(userId);
+
+    // Flatten das permissions de todas as roles
     const permissions = new Set<string>();
     user.roles?.forEach((role) => {
       role.permissions?.forEach((perm) => permissions.add(perm.name));
@@ -1418,27 +2135,26 @@ import { Public } from '../common/decorators/public.decorator.js';
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
-  @Public()
-  @Post('register')
+  @Public()                          // NAO exige JWT (rota publica)
+  @Post('register')                  // POST /api/auth/register
   register(@Body() dto: RegisterDto) {
     return this.authService.register(dto);
   }
 
-  @Public()
-  @Post('login')
+  @Public()                          // NAO exige JWT (rota publica)
+  @Post('login')                     // POST /api/auth/login
   login(@Body() dto: LoginDto) {
     return this.authService.login(dto);
   }
 
-  @ApiBearerAuth()
-  @Get('profile')
+  @ApiBearerAuth()                   // Mostra cadeado no Swagger
+  @Get('profile')                    // GET /api/auth/profile
   getProfile(@Request() req: any) {
+    // req.user eh preenchido pelo JwtStrategy.validate()
     return this.authService.getProfile(req.user.id);
   }
 }
 ```
-
-As rotas `/auth/register` e `/auth/login` usam `@Public()` para pular o guard JWT.
 
 #### Module
 
@@ -1453,22 +2169,35 @@ import { AuthController } from './auth.controller.js';
 import { JwtStrategy } from './strategies/jwt.strategy.js';
 import { UsersModule } from '../users/users.module.js';
 
+/**
+ * Modulo de Autenticacao — configura JWT e Passport.
+ *
+ * JwtModule.register():
+ * - secret: chave usada para ASSINAR e VERIFICAR tokens JWT
+ * - signOptions.expiresIn: tempo de vida do token (1d = 24 horas)
+ *
+ * Providers inclui JwtStrategy:
+ * - O NestJS registra automaticamente a strategy no Passport
+ * - O JwtAuthGuard usa essa strategy para validar tokens
+ */
 @Module({
   imports: [
-    UsersModule,
-    PassportModule,
+    UsersModule,           // Para usar UsersService (buscar usuarios no login/registro)
+    PassportModule,        // Framework de autenticacao (registra strategies)
     JwtModule.register({
       secret: process.env.JWT_SECRET || 'nestreact-jwt-secret',
       signOptions: { expiresIn: (process.env.JWT_EXPIRES_IN || '1d') as any },
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtStrategy],
+  providers: [AuthService, JwtStrategy],   // JwtStrategy eh registrada como provider
 })
 export class AuthModule {}
 ```
 
 ### 4.8 Guards globais (JWT + Roles)
+
+Guards sao **middlewares de autorizacao** do NestJS. Eles interceptam requests ANTES dos controllers e decidem se a request pode prosseguir.
 
 #### JwtAuthGuard
 
@@ -1480,6 +2209,24 @@ import { AuthGuard } from '@nestjs/passport';
 import { Reflector } from '@nestjs/core';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator.js';
 
+/**
+ * JwtAuthGuard — Guard GLOBAL que valida JWT em TODA request.
+ *
+ * Registrado globalmente no AppModule via APP_GUARD, ou seja, nao precisa
+ * adicionar @UseGuards(JwtAuthGuard) em cada controller manualmente.
+ *
+ * FLUXO:
+ * 1. Intercepta toda request HTTP
+ * 2. Verifica se a rota tem o decorator @Public()
+ *    - Se sim: permite acesso SEM token (return true)
+ *    - Se nao: delega para AuthGuard('jwt') que usa o JwtStrategy
+ * 3. Se o token eh invalido/expirado/ausente -> 401 Unauthorized
+ * 4. Se valido -> JwtStrategy.validate() eh chamado e preenche req.user
+ *
+ * SOBRE O Reflector:
+ * O Reflector eh uma ferramenta do NestJS para ler metadados definidos por decorators.
+ * getAllAndOverride verifica o metadado tanto no handler (metodo) quanto na classe (controller).
+ */
 @Injectable()
 export class JwtAuthGuard extends AuthGuard('jwt') {
   constructor(private reflector: Reflector) {
@@ -1487,11 +2234,15 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
   }
 
   canActivate(context: ExecutionContext) {
+    // Verifica se @Public() foi aplicado no metodo OU na classe
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
-      context.getHandler(),
-      context.getClass(),
+      context.getHandler(),     // Verifica no metodo do controller
+      context.getClass(),       // Verifica na classe do controller
     ]);
-    if (isPublic) return true;   // Rotas @Public() passam direto
+
+    if (isPublic) return true;   // Rotas @Public() passam direto sem JWT
+
+    // Para rotas NAO publicas, delega a validacao para o Passport (JwtStrategy)
     return super.canActivate(context);
   }
 }
@@ -1507,11 +2258,27 @@ import { Reflector } from '@nestjs/core';
 import { ROLES_KEY } from '../decorators/roles.decorator.js';
 import { PERMISSIONS_KEY } from '../decorators/permissions.decorator.js';
 
+/**
+ * RolesGuard — Guard GLOBAL que verifica @Roles() e @Permissions().
+ * Executado DEPOIS do JwtAuthGuard (a ordem depende da ordem no APP_GUARD).
+ *
+ * LOGICA:
+ * 1. Se a rota NAO tem @Roles() nem @Permissions() -> PERMITE (qualquer autenticado)
+ * 2. Se tem @Roles() -> verifica se o usuario tem pelo menos UMA das roles (OR)
+ * 3. Se tem @Permissions() -> verifica se o usuario tem pelo menos UMA das permissions (OR)
+ * 4. Se o usuario atende a qualquer criterio -> PERMITE
+ * 5. Caso contrario -> NEGA (HTTP 403 Forbidden)
+ *
+ * EXEMPLO:
+ *   @Roles('admin', 'manager')     -> Admin OU Manager pode acessar
+ *   @Permissions('users.create')    -> Qualquer um com esta permission pode acessar
+ */
 @Injectable()
 export class RolesGuard implements CanActivate {
   constructor(private reflector: Reflector) {}
 
   canActivate(context: ExecutionContext): boolean {
+    // Le os metadados @Roles() e @Permissions() da rota atual
     const requiredRoles = this.reflector.getAllAndOverride<string[]>(ROLES_KEY, [
       context.getHandler(),
       context.getClass(),
@@ -1521,37 +2288,61 @@ export class RolesGuard implements CanActivate {
       context.getClass(),
     ]);
 
-    // Sem @Roles() nem @Permissions() = acesso liberado para autenticados
+    // Se a rota nao exige nenhum role/permission, permite acesso
+    // (basta estar autenticado, que o JwtAuthGuard ja garantiu)
     if (!requiredRoles && !requiredPermissions) return true;
 
+    // Pega o usuario da request (preenchido pelo JwtStrategy.validate())
     const { user } = context.switchToHttp().getRequest();
     if (!user) return false;
 
+    // Extrai nomes das roles e permissions do usuario logado
     const userRoleNames: string[] = user.roles?.map((r: any) => r.name) || [];
     const userPermissionNames: string[] = user.permissions || [];
 
-    // Logica OR: basta ter UMA das roles exigidas
+    // Verifica roles: basta ter UMA das roles exigidas (logica OR)
     if (requiredRoles?.length) {
       if (requiredRoles.some((role) => userRoleNames.includes(role))) return true;
     }
 
-    // Logica OR: basta ter UMA das permissions exigidas
+    // Verifica permissions: basta ter UMA das permissions exigidas (logica OR)
     if (requiredPermissions?.length) {
       if (requiredPermissions.some((perm) => userPermissionNames.includes(perm))) return true;
     }
 
-    return false;
+    return false;   // Nenhum criterio atendido -> 403 Forbidden
   }
 }
 ```
 
-**Fluxo completo de uma request autenticada:**
+**Fluxo completo de uma request autenticada (passo a passo):**
 
 ```
-Request -> JwtAuthGuard (verifica token JWT)
-        -> JwtStrategy.validate() (carrega user + roles + permissions)
-        -> RolesGuard (verifica @Roles() e/ou @Permissions())
-        -> Controller -> Service -> Response
+1. Browser envia: GET /api/users
+   Headers: { Authorization: "Bearer eyJhbGciOi..." }
+
+2. JwtAuthGuard.canActivate()
+   - Verifica @Public() -> NÃO (rota /users nao tem @Public)
+   - Chama Passport para validar o JWT
+
+3. Passport decodifica o JWT
+   - Verifica assinatura com JWT_SECRET
+   - Verifica se nao expirou (exp claim)
+   - Se invalido -> 401 Unauthorized
+
+4. JwtStrategy.validate(payload)
+   - Recebe { sub: "uuid", email: "admin@example.com" }
+   - Busca usuario no banco com roles e permissions
+   - Retorna objeto que vira req.user
+
+5. RolesGuard.canActivate()
+   - Le @Roles('admin') da rota
+   - Verifica: req.user.roles inclui "admin"? SIM
+   - Permite acesso
+
+6. UsersController.findAll()
+   - Chama UsersService.findAll()
+   - Retorna lista paginada de usuarios
 ```
 
 ### 4.9 Modulo de Categories
@@ -1567,19 +2358,27 @@ import {
 } from 'typeorm';
 import { Product } from '../../products/entities/product.entity.js';
 
+/**
+ * Entidade Category — representa uma categoria de produtos.
+ *
+ * RELACAO: OneToMany com Product
+ * - Uma categoria TEM muitos produtos
+ * - A FK (categoryId) fica na tabela products, NAO aqui
+ * - @OneToMany so define o lado inverso da relacao (para navegacao)
+ */
 @Entity('categories')
 export class Category {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
   @Column({ type: 'varchar', length: 100, unique: true })
-  name: string;
+  name: string;                    // Ex: "Eletronicos"
 
   @Column({ type: 'text', nullable: true })
-  description: string | null;
+  description: string | null;      // Descricao longa (tipo TEXT = sem limite)
 
   @Column({ type: 'boolean', default: true })
-  isActive: boolean;
+  isActive: boolean;               // Categorias inativas nao aparecem no frontend
 
   @CreateDateColumn()
   createdAt: Date;
@@ -1587,12 +2386,14 @@ export class Category {
   @UpdateDateColumn()
   updatedAt: Date;
 
+  // Lado inverso da relacao ManyToOne definida em Product
+  // (product) => product.category indica o campo que referencia esta entity
   @OneToMany(() => Product, (product) => product.category)
-  products: Product[];
+  products: Product[];             // Array de produtos desta categoria
 }
 ```
 
-Os DTOs, Service, Controller e Module seguem exatamente o mesmo padrao dos modulos anteriores. Filtros: `name` (ILIKE), `isActive`, `createdAtFrom`, `createdAtTo`.
+Os DTOs, Service, Controller e Module seguem exatamente o mesmo padrao dos modulos anteriores. Filtros: `name` (ILIKE), `isActive`, `description` (ILIKE), `createdAtFrom`, `createdAtTo`.
 
 ### 4.10 Modulo de Products
 
@@ -1607,6 +2408,19 @@ import {
 } from 'typeorm';
 import { Category } from '../../categories/entities/category.entity.js';
 
+/**
+ * Entidade Product — representa um produto com preco e categoria.
+ *
+ * RELACAO: ManyToOne com Category
+ * - Muitos produtos pertencem a UMA categoria
+ * - @ManyToOne cria a FK na tabela products (coluna categoryId)
+ * - @JoinColumn define o nome da coluna FK no banco
+ *
+ * SOBRE @Column('decimal'):
+ * O tipo 'decimal' armazena valores monetarios com precisao exata.
+ * precision: 10 = total de digitos | scale: 2 = casas decimais
+ * Resultado: suporta valores de -99999999.99 a 99999999.99
+ */
 @Entity('products')
 export class Product {
   @PrimaryGeneratedColumn('uuid')
@@ -1619,7 +2433,7 @@ export class Product {
   description: string | null;
 
   @Column({ type: 'decimal', precision: 10, scale: 2 })
-  price: number;
+  price: number;                   // Preco com 2 casas decimais (ex: 5999.99)
 
   @Column({ type: 'boolean', default: true })
   isActive: boolean;
@@ -1631,15 +2445,17 @@ export class Product {
   updatedAt: Date;
 
   @Column({ type: 'uuid' })
-  categoryId: string;
+  categoryId: string;              // FK para a tabela categories
 
+  // @ManyToOne define a relacao: muitos Products -> uma Category
+  // @JoinColumn mapeia a coluna categoryId como FK
   @ManyToOne(() => Category, (category) => category.products)
   @JoinColumn({ name: 'categoryId' })
-  category: Category;
+  category: Category;              // Objeto Category carregado via JOIN
 }
 ```
 
-A relacao `@ManyToOne` com `Category` cria a FK `categoryId` na tabela `products`. Filtros: `name`, `categoryId`, `isActive`, `priceMin`, `priceMax`, `createdAtFrom`, `createdAtTo`.
+Filtros do ProductService: `name` (ILIKE), `categoryId` (UUID exato), `isActive`, `priceMin`, `priceMax`, `createdAtFrom`, `createdAtTo`.
 
 ### 4.11 Modulo de Operations
 
@@ -1653,6 +2469,10 @@ import {
   CreateDateColumn, UpdateDateColumn,
 } from 'typeorm';
 
+/**
+ * Entidade Operation — modulo mais simples, sem relacoes.
+ * Serve como exemplo de CRUD basico e para demonstrar o controle de acesso.
+ */
 @Entity('operations')
 export class Operation {
   @PrimaryGeneratedColumn('uuid')
@@ -1662,7 +2482,7 @@ export class Operation {
   name: string;
 
   @Column({ default: true })
-  status: boolean;
+  status: boolean;              // Ativa ou inativa
 
   @CreateDateColumn()
   createdAt: Date;
@@ -1694,34 +2514,52 @@ import { PermissionsModule } from './permissions/permissions.module.js';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard.js';
 import { RolesGuard } from './common/guards/roles.guard.js';
 
+/**
+ * AppModule — MODULO RAIZ da aplicacao.
+ *
+ * IMPORTS:
+ * - ConfigModule.forRoot({ isGlobal: true })
+ *   Carrega variaveis do .env e as disponibiliza globalmente via process.env
+ *
+ * - TypeOrmModule.forRoot(databaseConfig())
+ *   Configura a conexao com o PostgreSQL (host, porta, credenciais, etc.)
+ *
+ * PROVIDERS (APP_GUARD):
+ * - APP_GUARD registra guards GLOBALMENTE — eles se aplicam a TODAS as rotas
+ * - A ORDEM importa: JwtAuthGuard roda PRIMEIRO, RolesGuard roda DEPOIS
+ * - JwtAuthGuard: verifica JWT (ou @Public)
+ * - RolesGuard: verifica @Roles() e @Permissions()
+ *
+ * Para liberar uma rota da autenticacao, use @Public() no controller.
+ */
 @Module({
   imports: [
-    ConfigModule.forRoot({ isGlobal: true }),
-    TypeOrmModule.forRoot(databaseConfig()),
-    AuthModule,
-    UsersModule,
-    CategoriesModule,
-    ProductsModule,
-    OperationsModule,
-    RolesModule,
-    PermissionsModule,
+    ConfigModule.forRoot({ isGlobal: true }),     // Carrega .env globalmente
+    TypeOrmModule.forRoot(databaseConfig()),       // Configura conexao com Postgres
+    AuthModule,          // Login, registro, JWT
+    UsersModule,         // CRUD de usuarios
+    CategoriesModule,    // CRUD de categorias
+    ProductsModule,      // CRUD de produtos
+    OperationsModule,    // CRUD de operacoes
+    RolesModule,         // CRUD de roles
+    PermissionsModule,   // CRUD de permissions
   ],
   providers: [
-    { provide: APP_GUARD, useClass: JwtAuthGuard },   // Guard global 1
-    { provide: APP_GUARD, useClass: RolesGuard },     // Guard global 2
+    { provide: APP_GUARD, useClass: JwtAuthGuard },   // Guard global 1: valida JWT
+    { provide: APP_GUARD, useClass: RolesGuard },     // Guard global 2: verifica roles/permissions
   ],
 })
 export class AppModule {}
 ```
 
-`APP_GUARD` registra os guards globalmente — eles se aplicam a TODAS as rotas. Para liberar uma rota, use `@Public()`.
-
 ### 4.13 Seed do banco de dados
+
+O seed popula o banco com dados iniciais para desenvolvimento e testes. Ele cria 24 permissions, 3 roles, 3 usuarios, 6 categorias e 6 produtos.
 
 Crie `src/database/seed.ts`:
 
 ```typescript
-import 'reflect-metadata';
+import 'reflect-metadata';            // Necessario para decorators TypeORM funcionarem
 import { DataSource } from 'typeorm';
 import * as bcrypt from 'bcrypt';
 import { User } from '../users/entities/user.entity.js';
@@ -1730,6 +2568,16 @@ import { Product } from '../products/entities/product.entity.js';
 import { Role } from '../roles/entities/role.entity.js';
 import { Permission } from '../permissions/entities/permission.entity.js';
 
+/**
+ * DataSource standalone — conexao direta com o banco, SEM o NestJS.
+ * Isso permite executar o seed como script independente (npm run seed).
+ *
+ * OPCOES IMPORTANTES:
+ * - synchronize: true  -> Cria tabelas automaticamente baseado nas entities
+ * - dropSchema: true   -> APAGA todas as tabelas antes de recriar (reset completo)
+ *
+ * CUIDADO: dropSchema: true DESTROI todos os dados! Use somente em desenvolvimento.
+ */
 const dataSource = new DataSource({
   type: 'postgres',
   host: process.env.DB_HOST || 'localhost',
@@ -1737,22 +2585,27 @@ const dataSource = new DataSource({
   username: process.env.DB_USER || 'postgres',
   password: process.env.DB_PASSWORD || 'postgres',
   database: process.env.DB_NAME || 'nestreact',
-  entities: [User, Category, Product, Role, Permission],
-  synchronize: true,
-  dropSchema: true,    // CUIDADO: Apaga todas as tabelas antes de recriar!
+  entities: [User, Category, Product, Role, Permission],  // Lista TODAS as entities
+  synchronize: true,       // Cria tabelas baseado nas entities
+  dropSchema: true,        // APAGA tudo antes de recriar (CUIDADO!)
 });
 
 async function seed() {
+  // Inicializa a conexao com o banco
   await dataSource.initialize();
   console.log('Database connected. Seeding...');
 
+  // Obtem os repositorios para cada entity
   const permissionRepo = dataSource.getRepository(Permission);
   const roleRepo = dataSource.getRepository(Role);
   const userRepo = dataSource.getRepository(User);
   const categoryRepo = dataSource.getRepository(Category);
   const productRepo = dataSource.getRepository(Product);
 
-  // 1. Criar 24 permissions (6 modulos x 4 acoes)
+  // ============================================
+  // PASSO 1: Criar 24 permissions (6 modulos x 4 acoes)
+  // ============================================
+  // Cada modulo tem 4 acoes: view, create, edit, delete
   const permissionDefs = [
     { name: 'users.view', description: 'Visualizar usuarios' },
     { name: 'users.create', description: 'Criar usuarios' },
@@ -1780,30 +2633,38 @@ async function seed() {
     { name: 'permissions.delete', description: 'Excluir permissoes' },
   ];
 
+  // Cria e salva todas as 24 permissions de uma vez
   const permissions = await permissionRepo.save(
     permissionDefs.map((p) => permissionRepo.create(p)),
   );
 
+  // Helper: filtra permissions por prefixo do modulo
   const getPermsByPrefix = (prefix: string) =>
     permissions.filter((p) => p.name.startsWith(prefix));
 
-  // 2. Criar 3 roles com permissions
+  // ============================================
+  // PASSO 2: Criar 3 roles com permissions associadas
+  // ============================================
+
+  // ADMIN: acesso total (todas as 24 permissions)
   const adminRole = roleRepo.create({
     name: 'admin',
     description: 'Administrador com acesso total',
-    permissions: permissions,  // TODAS as permissions
+    permissions: permissions,                         // TODAS as 24 permissions
   });
 
+  // MANAGER: acesso a categorias, produtos e operacoes (12 permissions)
   const managerRole = roleRepo.create({
     name: 'manager',
     description: 'Gerente com acesso a categorias, produtos e operacoes',
     permissions: [
-      ...getPermsByPrefix('categories.'),
-      ...getPermsByPrefix('products.'),
-      ...getPermsByPrefix('operations.'),
+      ...getPermsByPrefix('categories.'),    // 4 permissions de categorias
+      ...getPermsByPrefix('products.'),      // 4 permissions de produtos
+      ...getPermsByPrefix('operations.'),    // 4 permissions de operacoes
     ],
   });
 
+  // USER: somente leitura (3 permissions de view)
   const userRole = roleRepo.create({
     name: 'user',
     description: 'Usuario com acesso somente leitura',
@@ -1812,10 +2673,13 @@ async function seed() {
     ),
   });
 
+  // Salva as 3 roles (TypeORM tambem insere na tabela pivot role_permissions)
   const roles = await roleRepo.save([adminRole, managerRole, userRole]);
 
-  // 3. Criar 3 usuarios (senha: 123456 para todos)
-  const password = await bcrypt.hash('123456', 12);
+  // ============================================
+  // PASSO 3: Criar 3 usuarios (senha: 123456 para todos)
+  // ============================================
+  const password = await bcrypt.hash('123456', 12);    // Hash da senha padrao
 
   await userRepo.save([
     userRepo.create({ name: 'Admin User', email: 'admin@example.com', password, roles: [roles[0]] }),
@@ -1823,7 +2687,9 @@ async function seed() {
     userRepo.create({ name: 'Regular User', email: 'user@example.com', password, roles: [roles[2]] }),
   ]);
 
-  // 4. Criar categorias e produtos
+  // ============================================
+  // PASSO 4: Criar categorias e produtos
+  // ============================================
   const categories = await categoryRepo.save([
     categoryRepo.create({ name: 'Eletronicos', description: 'Dispositivos eletronicos' }),
     categoryRepo.create({ name: 'Roupas', description: 'Vestuario' }),
@@ -1843,12 +2709,13 @@ async function seed() {
   ]);
 
   console.log('Seed completed!');
-  await dataSource.destroy();
+  await dataSource.destroy();    // Fecha a conexao com o banco
 }
 
+// Executa o seed e trata erros
 seed().catch((err) => {
   console.error('Seed failed:', err);
-  process.exit(1);
+  process.exit(1);     // Sai com codigo de erro
 });
 ```
 
@@ -1869,35 +2736,53 @@ import { ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module.js';
 
+/**
+ * Funcao bootstrap — PONTO DE ENTRADA da aplicacao.
+ *
+ * CONFIGURACOES APLICADAS:
+ * 1. setGlobalPrefix('api')  -> Todas as rotas ficam sob /api/...
+ * 2. enableCors()            -> Permite chamadas do frontend (porta diferente)
+ * 3. useGlobalPipes()        -> Valida e transforma dados automaticamente
+ * 4. SwaggerModule.setup()   -> Gera documentacao interativa da API
+ */
 async function bootstrap() {
+  // Cria a aplicacao NestJS a partir do modulo raiz
   const app = await NestFactory.create(AppModule);
 
-  app.setGlobalPrefix('api');          // Todas as rotas ficam em: /api/...
-  app.enableCors();                     // Permite chamadas do frontend
+  // Prefixo global: /api/users, /api/categories, /api/auth/login, etc.
+  app.setGlobalPrefix('api');
+
+  // CORS: permite que o frontend (porta 5173) chame a API (porta 3000)
+  // Sem CORS, o browser bloquearia as requests por seguranca (Same-Origin Policy)
+  app.enableCors();
+
+  // ValidationPipe GLOBAL: aplica validacao de DTOs em TODAS as rotas
   app.useGlobalPipes(
     new ValidationPipe({
-      whitelist: true,                  // Remove campos nao declarados no DTO
-      transform: true,                 // Transforma tipos automaticamente
-      transformOptions: { enableImplicitConversion: false },
+      whitelist: true,      // Remove campos NAO declarados no DTO (protecao contra campos extras)
+      transform: true,      // Transforma tipos automaticamente (ex: string "1" -> number 1)
+      transformOptions: { enableImplicitConversion: false },  // Exige @Type() explicito para conversoes
     }),
   );
 
-  // Swagger: documentacao interativa em /api/docs
+  // Swagger: gera documentacao interativa da API
+  // Acessivel em http://localhost:3000/docs
   const config = new DocumentBuilder()
     .setTitle('NestReact API')
     .setDescription('ACL + Categories + Products API')
     .setVersion('1.0')
-    .addBearerAuth()
+    .addBearerAuth()           // Adiciona botao "Authorize" para testar com JWT
     .build();
   const document = SwaggerModule.createDocument(app, config);
-  SwaggerModule.setup('api/docs', app, document);
+  SwaggerModule.setup('docs', app, document);   // Monta em /docs (sem prefixo /api)
 
+  // Inicia o servidor HTTP na porta definida (default: 3000)
   await app.listen(process.env.PORT ?? 3000);
 }
 bootstrap();
 ```
 
-Acesse a documentacao em: **http://localhost:3000/api/docs**
+Acesse a documentacao em: **http://localhost:3000/docs**
 
 ---
 
@@ -1912,6 +2797,15 @@ npm create vite@latest frontend -- --template react-ts
 cd frontend
 
 # Instalar dependencias
+# @mui/material        -> Componentes UI (Button, TextField, AppBar, DataGrid, etc.)
+# @emotion/react       -> Engine CSS-in-JS usada pelo MUI
+# @emotion/styled      -> Suporte a styled() do MUI
+# @mui/icons-material  -> Icones Material Design (DashboardIcon, CategoryIcon, etc.)
+# @mui/x-data-grid     -> Tabela avancada com paginacao, ordenacao e filtros
+# @mui/x-date-pickers  -> Componentes de seletor de data (DatePicker)
+# axios                -> Cliente HTTP para chamar a API
+# dayjs                -> Biblioteca de datas leve (usada pelo DatePicker)
+# react-router-dom     -> Roteamento SPA (Routes, Route, Navigate, Outlet)
 npm install @mui/material @emotion/react @emotion/styled \
   @mui/icons-material @mui/x-data-grid @mui/x-date-pickers \
   axios dayjs react-router-dom
@@ -1920,12 +2814,12 @@ npm install @mui/material @emotion/react @emotion/styled \
 **Dockerfile do frontend** (`frontend/Dockerfile`):
 
 ```dockerfile
-FROM node:20-alpine
+FROM node:20-alpine          # Imagem base
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
 COPY . .
-CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
+CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0"]   # Expoe para acesso externo ao container
 ```
 
 **vite.config.ts**:
@@ -1935,10 +2829,10 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react()],        // Plugin React com suporte a JSX e Fast Refresh (HMR)
   server: {
-    host: '0.0.0.0',
-    port: 5173,
+    host: '0.0.0.0',         // Aceita conexoes de qualquer IP (necessario para Docker)
+    port: 5173,              // Porta do dev server
   },
 })
 ```
@@ -1950,11 +2844,30 @@ Crie `src/api/axios.ts`:
 ```typescript
 import axios from 'axios';
 
+/**
+ * Instancia customizada do Axios com configuracoes compartilhadas.
+ *
+ * baseURL: URL base da API. Todas as chamadas usam caminhos relativos.
+ *   axios.get('/categories')  ->  GET http://localhost:3000/api/categories
+ *
+ * O import.meta.env.VITE_API_URL le a variavel de ambiente do Vite.
+ * Se nao existir, usa fallback baseado no hostname do browser.
+ */
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL || `http://${window.location.hostname}:3000/api`,
 });
 
-// Interceptor de request: adiciona o token JWT em todas as chamadas
+/**
+ * INTERCEPTOR DE REQUEST — executado ANTES de cada chamada HTTP.
+ *
+ * FUNCAO: Adiciona o token JWT no header Authorization automaticamente.
+ * Sem isso, voce teria que passar o header manualmente em CADA chamada.
+ *
+ * FLUXO:
+ * 1. Le o token do localStorage (salvo no login)
+ * 2. Se existe, adiciona: Authorization: Bearer eyJhbGciOi...
+ * 3. O backend extrai esse token via ExtractJwt.fromAuthHeaderAsBearerToken()
+ */
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('token');
   if (token) {
@@ -1963,15 +2876,25 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
-// Interceptor de response: redireciona para login se receber 401
+/**
+ * INTERCEPTOR DE RESPONSE — executado APOS receber a resposta HTTP.
+ *
+ * FUNCAO: Trata erros 401 (Unauthorized) globalmente.
+ * Se a API retorna 401, significa que o token expirou ou eh invalido.
+ *
+ * FLUXO:
+ * 1. Resposta OK -> passa direto (retorna response)
+ * 2. Erro 401 -> remove token do localStorage e redireciona para /login
+ * 3. Outros erros -> propaga o erro normalmente (para ser tratado no catch)
+ */
 api.interceptors.response.use(
-  (response) => response,
+  (response) => response,                     // Sucesso: retorna normalmente
   (error) => {
     if (error.response?.status === 401) {
-      localStorage.removeItem('token');
-      window.location.href = '/login';
+      localStorage.removeItem('token');        // Remove token invalido/expirado
+      window.location.href = '/login';         // Redireciona para login
     }
-    return Promise.reject(error);
+    return Promise.reject(error);              // Propaga o erro
   },
 );
 
@@ -1983,45 +2906,58 @@ export default api;
 Crie `src/types/common.types.ts`:
 
 ```typescript
+/**
+ * Tipo generico para respostas paginadas da API.
+ * Espelha exatamente o PaginatedResult do backend.
+ *
+ * O generico <T> eh substituido pelo tipo real:
+ *   PaginatedResponse<Category>  -> { data: Category[], total: number, ... }
+ *   PaginatedResponse<Product>   -> { data: Product[], total: number, ... }
+ */
 export interface PaginatedResponse<T> {
-  data: T[];
-  total: number;
-  page: number;
-  limit: number;
-  totalPages: number;
+  data: T[];           // Itens da pagina atual
+  total: number;       // Total de registros
+  page: number;        // Pagina atual
+  limit: number;       // Itens por pagina
+  totalPages: number;  // Total de paginas
 }
 ```
 
 Crie `src/types/auth.types.ts`:
 
 ```typescript
+// Representa uma role simplificada (so id e nome)
 export interface UserRole {
   id: string;
-  name: string;
+  name: string;     // Ex: "admin", "manager", "user"
 }
 
+// Dados do usuario logado (retornado por GET /auth/profile)
 export interface User {
   id: string;
   email: string;
   name: string;
-  roles: UserRole[];
-  permissions: string[];
+  roles: UserRole[];          // Roles do usuario (ex: [{ id: "...", name: "admin" }])
+  permissions: string[];      // Permissions flatten (ex: ["users.create", "users.view"])
   isActive?: boolean;
 }
 
+// Body para POST /auth/login
 export interface LoginRequest {
   email: string;
   password: string;
 }
 
+// Body para POST /auth/register
 export interface RegisterRequest {
   name: string;
   email: string;
   password: string;
 }
 
+// Resposta do POST /auth/login
 export interface AuthResponse {
-  accessToken: string;
+  accessToken: string;        // Token JWT para usar em requests subsequentes
   user: User;
 }
 ```
@@ -2038,13 +2974,26 @@ Exemplo — `src/api/auth.api.ts`:
 import api from './axios';
 import type { LoginRequest, RegisterRequest, AuthResponse, User } from '../types/auth.types';
 
+/**
+ * API Service de autenticacao.
+ *
+ * PADRAO: Cada metodo retorna uma Promise com os dados ja extraidos (r.data).
+ * Isso simplifica o uso nos componentes:
+ *   const token = await authApi.login({ email, password });
+ * ao inves de:
+ *   const response = await api.post('/auth/login', { email, password });
+ *   const token = response.data;
+ */
 export const authApi = {
+  // POST /api/auth/login -> retorna { accessToken: "..." }
   login: (data: LoginRequest) =>
     api.post<AuthResponse>('/auth/login', data).then((r) => r.data),
 
+  // POST /api/auth/register -> retorna { id, name, email }
   register: (data: RegisterRequest) =>
     api.post<User>('/auth/register', data).then((r) => r.data),
 
+  // GET /api/auth/profile -> retorna { id, name, email, roles, permissions }
   getProfile: () =>
     api.get<User>('/auth/profile').then((r) => r.data),
 };
@@ -2057,19 +3006,28 @@ import api from './axios';
 import type { /* tipos */ } from '../types/xxx.types';
 import type { PaginatedResponse } from '../types/common.types';
 
+/**
+ * Padrao CRUD para todos os API services.
+ * Cada metodo corresponde a um endpoint do backend.
+ */
 export const xxxApi = {
+  // GET /api/xxx?page=1&limit=10&name=filtro
   getAll: (params: Record<string, any>) =>
     api.get<PaginatedResponse<Xxx>>('/xxx', { params }).then((r) => r.data),
 
+  // GET /api/xxx/:id
   getById: (id: string) =>
     api.get<Xxx>(`/xxx/${id}`).then((r) => r.data),
 
+  // POST /api/xxx  Body: { name: "...", ... }
   create: (data: CreateXxxRequest) =>
     api.post<Xxx>('/xxx', data).then((r) => r.data),
 
+  // PATCH /api/xxx/:id  Body: { name: "..." }
   update: (id: string, data: UpdateXxxRequest) =>
     api.patch<Xxx>(`/xxx/${id}`, data).then((r) => r.data),
 
+  // DELETE /api/xxx/:id
   delete: (id: string) =>
     api.delete(`/xxx/${id}`).then((r) => r.data),
 };
@@ -2086,50 +3044,80 @@ import { createContext, useState, useEffect, useCallback, type ReactNode } from 
 import { authApi } from '../api/auth.api';
 import type { User } from '../types/auth.types';
 
+/**
+ * Interface que define TUDO que o AuthContext disponibiliza.
+ * Qualquer componente que usar useAuth() tera acesso a esses valores e funcoes.
+ */
 interface AuthContextType {
-  user: User | null;
-  token: string | null;
-  isAuthenticated: boolean;
-  isLoading: boolean;
-  login: (email: string, password: string) => Promise<void>;
-  register: (name: string, email: string, password: string) => Promise<void>;
-  logout: () => void;
-  hasRole: (roles: string[]) => boolean;
-  hasPermission: (permission: string) => boolean;
+  user: User | null;               // Dados do usuario logado (ou null se deslogado)
+  token: string | null;            // Token JWT atual
+  isAuthenticated: boolean;        // true se ha usuario logado
+  isLoading: boolean;              // true durante login/carregamento do perfil
+  login: (email: string, password: string) => Promise<void>;     // Funcao de login
+  register: (name: string, email: string, password: string) => Promise<void>;  // Funcao de registro
+  logout: () => void;              // Funcao de logout
+  hasRole: (roles: string[]) => boolean;          // Verifica se tem alguma das roles
+  hasPermission: (permission: string) => boolean; // Verifica se tem uma permission
 }
 
+// Cria o contexto (null! eh um truque TypeScript para o valor inicial)
 export const AuthContext = createContext<AuthContextType>(null!);
 
+/**
+ * AuthProvider — componente que envolve toda a aplicacao e gerencia o estado de autenticacao.
+ *
+ * RESPONSABILIDADES:
+ * 1. Armazena o usuario logado e o token JWT
+ * 2. Ao montar, verifica se ha token salvo no localStorage e carrega o perfil
+ * 3. Fornece funcoes de login, registro e logout
+ * 4. Fornece helpers hasRole() e hasPermission() para controle de acesso no frontend
+ *
+ * CICLO DE VIDA:
+ * 1. App inicia -> AuthProvider monta
+ * 2. Le token do localStorage
+ * 3. Se tem token -> chama GET /auth/profile para validar e carregar o usuario
+ * 4. Se o token expirou -> o interceptor do Axios redireciona para /login
+ */
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
+  // Inicializa o token lendo do localStorage (persiste entre recarregamentos)
   const [token, setToken] = useState<string | null>(() => localStorage.getItem('token'));
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(true);   // Começa true ate carregar o perfil
 
+  // useCallback garante que a funcao nao eh recriada a cada render
   const logout = useCallback(() => {
-    localStorage.removeItem('token');
+    localStorage.removeItem('token');    // Remove o token persistido
     setToken(null);
     setUser(null);
   }, []);
 
-  // Ao montar, verifica se ha token salvo e carrega o perfil
+  // useEffect roda UMA vez ao montar o componente
+  // Se ha token salvo, valida chamando a API de perfil
   useEffect(() => {
     if (token) {
       authApi.getProfile()
-        .then(setUser)
-        .catch(() => logout())
+        .then(setUser)          // Token valido -> salva o usuario
+        .catch(() => logout())  // Token invalido/expirado -> faz logout
         .finally(() => setIsLoading(false));
     } else {
-      setIsLoading(false);
+      setIsLoading(false);      // Sem token -> nao esta logado, para de carregar
     }
   }, []);
 
+  /**
+   * Funcao de login:
+   * 1. Chama POST /auth/login com email e senha
+   * 2. Recebe o JWT (accessToken)
+   * 3. Salva o token no localStorage (persiste entre recarregamentos)
+   * 4. Chama GET /auth/profile para carregar dados do usuario (roles, permissions)
+   */
   const login = async (email: string, password: string) => {
     setIsLoading(true);
     try {
       const res = await authApi.login({ email, password });
-      localStorage.setItem('token', res.accessToken);
+      localStorage.setItem('token', res.accessToken);    // Persiste o token
       setToken(res.accessToken);
-      const userProfile = await authApi.getProfile();
+      const userProfile = await authApi.getProfile();     // Carrega perfil completo
       setUser(userProfile);
     } finally {
       setIsLoading(false);
@@ -2138,15 +3126,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const register = async (name: string, email: string, password: string) => {
     await authApi.register({ name, email, password });
+    // Nao faz login automatico — redireciona para a pagina de login
   };
 
-  // Verifica se o usuario tem pelo menos uma das roles
+  /**
+   * Verifica se o usuario logado tem pelo menos UMA das roles especificadas.
+   * Usado no Sidebar para mostrar/ocultar menus de admin.
+   *
+   * EXEMPLO:
+   *   hasRole(['admin', 'manager'])  -> true se o usuario eh admin OU manager
+   */
   const hasRole = (roles: string[]) => {
     if (!user) return false;
     return user.roles?.some((r) => roles.includes(r.name)) || false;
   };
 
-  // Verifica se o usuario tem uma permission especifica
+  /**
+   * Verifica se o usuario logado tem uma permission especifica.
+   *
+   * EXEMPLO:
+   *   hasPermission('categories.create')  -> true se pode criar categorias
+   */
   const hasPermission = (permission: string) => {
     if (!user) return false;
     return user.permissions?.includes(permission) || false;
@@ -2172,6 +3172,14 @@ Crie `src/hooks/useAuth.ts`:
 import { useContext } from 'react';
 import { AuthContext } from '../contexts/AuthContext';
 
+/**
+ * Hook customizado que simplifica o acesso ao AuthContext.
+ *
+ * SEM o hook: const { user, hasRole } = useContext(AuthContext);
+ * COM o hook: const { user, hasRole } = useAuth();
+ *
+ * Vantagem: se mudar a implementacao do contexto, so precisa alterar aqui.
+ */
 export const useAuth = () => useContext(AuthContext);
 ```
 
@@ -2186,29 +3194,68 @@ import type { PaginatedResponse } from '../types/common.types';
 
 interface UseServerDataGridOptions<TFilter> {
   fetchFn: (params: Record<string, any>) => Promise<PaginatedResponse<any>>;
-  initialFilters: TFilter;
-  defaultPageSize?: number;
+  initialFilters: TFilter;          // Valores iniciais dos filtros (ex: { name: '', isActive: '' })
+  defaultPageSize?: number;         // Itens por pagina (default: 10)
 }
 
+/**
+ * Hook que conecta o DataGrid do MUI com a API paginada do backend.
+ *
+ * O QUE ELE FAZ:
+ * 1. Gerencia estado de paginacao, ordenacao e filtros
+ * 2. Chama a API automaticamente quando qualquer estado muda
+ * 3. Retorna dados formatados para o DataGrid
+ *
+ * EXEMPLO DE USO:
+ *   const {
+ *     rows, rowCount, loading,
+ *     paginationModel, setPaginationModel,
+ *     sortModel, setSortModel,
+ *     filters, setFilters, resetFilters, refetch
+ *   } = useServerDataGrid({
+ *     fetchFn: categoriesApi.getAll,
+ *     initialFilters: { name: '', isActive: '' },
+ *   });
+ *
+ *   <DataGrid
+ *     rows={rows}
+ *     rowCount={rowCount}
+ *     loading={loading}
+ *     paginationModel={paginationModel}
+ *     onPaginationModelChange={setPaginationModel}
+ *     sortModel={sortModel}
+ *     onSortModelChange={setSortModel}
+ *     paginationMode="server"       // Paginacao controlada pelo servidor
+ *     sortingMode="server"          // Ordenacao controlada pelo servidor
+ *   />
+ *
+ * SERVER-SIDE vs CLIENT-SIDE:
+ * - Client-side: carrega TODOS os dados e pagina/ordena no browser (ruim para muitos dados)
+ * - Server-side: o backend retorna apenas a pagina solicitada (escalavel)
+ */
 export function useServerDataGrid<TFilter extends Record<string, any>>({
   fetchFn, initialFilters, defaultPageSize = 10,
 }: UseServerDataGridOptions<TFilter>) {
-  const [rows, setRows] = useState<any[]>([]);
-  const [rowCount, setRowCount] = useState(0);
-  const [loading, setLoading] = useState(false);
+  const [rows, setRows] = useState<any[]>([]);           // Dados da pagina atual
+  const [rowCount, setRowCount] = useState(0);           // Total de registros
+  const [loading, setLoading] = useState(false);         // Estado de carregamento
   const [paginationModel, setPaginationModel] = useState<GridPaginationModel>({
-    page: 0, pageSize: defaultPageSize,
+    page: 0, pageSize: defaultPageSize,                  // MUI usa base 0 (pagina 0 = primeira)
   });
-  const [sortModel, setSortModel] = useState<GridSortModel>([]);
-  const [filters, setFilters] = useState<TFilter>(initialFilters);
+  const [sortModel, setSortModel] = useState<GridSortModel>([]);   // Ordenacao ativa
+  const [filters, setFilters] = useState<TFilter>(initialFilters); // Filtros ativos
 
+  /**
+   * Funcao que chama a API com todos os parametros atuais.
+   * useCallback garante que a funcao so eh recriada quando as dependencias mudam.
+   */
   const fetchData = useCallback(async () => {
     setLoading(true);
     try {
       const sortBy = sortModel[0]?.field || 'createdAt';
       const sortOrder = (sortModel[0]?.sort?.toUpperCase() as 'ASC' | 'DESC') || 'DESC';
 
-      // Remove filtros vazios antes de enviar
+      // Remove filtros vazios para nao enviar parametros desnecessarios
       const cleanFilters: Record<string, any> = {};
       for (const [key, value] of Object.entries(filters)) {
         if (value !== '' && value !== undefined && value !== null) {
@@ -2217,11 +3264,12 @@ export function useServerDataGrid<TFilter extends Record<string, any>>({
       }
 
       const result = await fetchFn({
-        page: paginationModel.page + 1,  // MUI usa base 0, backend usa base 1
+        page: paginationModel.page + 1,     // MUI usa base 0, API usa base 1 (+1)
         limit: paginationModel.pageSize,
         sortBy, sortOrder,
-        ...cleanFilters,
+        ...cleanFilters,                     // Spread dos filtros limpos
       });
+
       setRows(result.data);
       setRowCount(result.total);
     } catch (err) {
@@ -2231,20 +3279,19 @@ export function useServerDataGrid<TFilter extends Record<string, any>>({
     }
   }, [fetchFn, paginationModel, sortModel, filters]);
 
+  // Re-executa fetchData sempre que paginacao, ordenacao ou filtros mudam
   useEffect(() => { fetchData(); }, [fetchData]);
 
   return {
     rows, rowCount, loading,
-    paginationModel, setPaginationModel,
-    sortModel, setSortModel,
-    filters, setFilters,
-    resetFilters: () => setFilters(initialFilters),
-    refetch: fetchData,
+    paginationModel, setPaginationModel,     // Para o DataGrid controlar paginacao
+    sortModel, setSortModel,                 // Para o DataGrid controlar ordenacao
+    filters, setFilters,                     // Para os campos de filtro
+    resetFilters: () => setFilters(initialFilters),  // Limpa todos os filtros
+    refetch: fetchData,                      // Recarrega manualmente (apos criar/editar/deletar)
   };
 }
 ```
-
-Este hook conecta o `DataGrid` do MUI com a API paginada do backend. Todas as paginas de listagem usam ele.
 
 ### 5.7 Guards de rota
 
@@ -2257,9 +3304,25 @@ import { Navigate, Outlet } from 'react-router-dom';
 import { CircularProgress, Box } from '@mui/material';
 import { useAuth } from '../../hooks/useAuth';
 
+/**
+ * Guard de rota que protege paginas autenticadas.
+ *
+ * COMO FUNCIONA:
+ * 1. Se isLoading (carregando perfil) -> mostra spinner
+ * 2. Se autenticado -> renderiza <Outlet /> (conteudo da rota filha)
+ * 3. Se NAO autenticado -> redireciona para /login
+ *
+ * USO NO ROUTER (App.tsx):
+ *   <Route element={<PrivateRoute />}>       // Guard
+ *     <Route path="/" element={<Dashboard />} />  // Rota protegida
+ *   </Route>
+ *
+ * <Outlet /> eh um conceito do React Router que renderiza a rota filha correspondente.
+ */
 export default function PrivateRoute() {
   const { isAuthenticated, isLoading } = useAuth();
 
+  // Enquanto verifica o token, mostra loading (evita flash de redirect)
   if (isLoading) {
     return (
       <Box display="flex" justifyContent="center" alignItems="center" minHeight="100vh">
@@ -2268,6 +3331,7 @@ export default function PrivateRoute() {
     );
   }
 
+  // Se logado -> mostra conteudo | Se nao -> redireciona para login
   return isAuthenticated ? <Outlet /> : <Navigate to="/login" replace />;
 }
 ```
@@ -2281,9 +3345,18 @@ import { Navigate, Outlet } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 
 interface RoleRouteProps {
-  roles: string[];
+  roles: string[];     // Roles permitidas (ex: ['admin', 'manager'])
 }
 
+/**
+ * Guard de rota que protege paginas por ROLE.
+ * Usado DENTRO do PrivateRoute (o usuario ja esta autenticado).
+ *
+ * USO:
+ *   <Route element={<RoleRoute roles={['admin']} />}>
+ *     <Route path="/users" element={<UsersList />} />  // So admin ve
+ *   </Route>
+ */
 export default function RoleRoute({ roles }: RoleRouteProps) {
   const { hasRole } = useAuth();
   return hasRole(roles) ? <Outlet /> : <Navigate to="/" replace />;
@@ -2302,14 +3375,29 @@ import { Outlet } from 'react-router-dom';
 import Header from './Header';
 import Sidebar from './Sidebar';
 
+/**
+ * Layout principal da aplicacao — estrutura visual que envolve todas as paginas.
+ *
+ * ESTRUTURA:
+ * ┌──────────────────────────────────────────────┐
+ * │                  HEADER (AppBar)              │ <- Fixo no topo
+ * ├──────────┬───────────────────────────────────┤
+ * │          │                                    │
+ * │ SIDEBAR  │         CONTEUDO                   │ <- <Outlet /> renderiza a pagina
+ * │ (240px)  │         (flexGrow: 1)              │    correspondente a rota
+ * │          │                                    │
+ * └──────────┴───────────────────────────────────┘
+ *
+ * <Toolbar /> vazio: cria um espacamento para compensar a altura do Header fixo.
+ */
 export default function MainLayout() {
   return (
     <Box sx={{ display: 'flex' }}>
       <Header />
       <Sidebar />
       <Box component="main" sx={{ flexGrow: 1, p: 3 }}>
-        <Toolbar />
-        <Outlet />
+        <Toolbar />       {/* Espacamento para compensar Header fixo */}
+        <Outlet />        {/* Aqui renderiza a pagina da rota atual */}
       </Box>
     </Box>
   );
@@ -2332,13 +3420,24 @@ import {
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 
-const DRAWER_WIDTH = 240;
+const DRAWER_WIDTH = 240;   // Largura fixa do sidebar
 
+/**
+ * Sidebar — menu lateral de navegacao.
+ *
+ * FUNCIONALIDADES:
+ * 1. Mostra itens de menu baseados nas roles do usuario
+ * 2. Destaca o item ativo (baseado na URL atual)
+ * 3. Menus de admin (Users, Roles, Permissions) so aparecem para role "admin"
+ *
+ * variant="permanent" faz o Drawer ficar sempre visivel (sem toggle).
+ */
 export default function Sidebar() {
-  const navigate = useNavigate();
-  const location = useLocation();
+  const navigate = useNavigate();       // Hook para navegar programaticamente
+  const location = useLocation();       // Hook para saber a URL atual
   const { hasRole } = useAuth();
 
+  // Menus visiveis para TODOS os usuarios autenticados
   const menuItems = [
     { text: 'Dashboard', icon: <DashboardIcon />, path: '/' },
     { text: 'Categorias', icon: <CategoryIcon />, path: '/categories' },
@@ -2346,7 +3445,7 @@ export default function Sidebar() {
     { text: 'Operacoes', icon: <OperationIcon />, path: '/operations' },
   ];
 
-  // Menus de admin (ACL) — so aparecem para quem tem role admin
+  // Menus CONDICIONAIS — so aparecem para admin
   if (hasRole(['admin'])) {
     menuItems.push(
       { text: 'Usuarios', icon: <PeopleIcon />, path: '/users' },
@@ -2363,14 +3462,14 @@ export default function Sidebar() {
         '& .MuiDrawer-paper': { width: DRAWER_WIDTH, boxSizing: 'border-box' },
       }}
     >
-      <Toolbar />
+      <Toolbar />    {/* Espacamento para alinhar com o Header */}
       <Divider />
       <List>
         {menuItems.map((item) => (
           <ListItemButton
             key={item.path}
-            selected={location.pathname === item.path}
-            onClick={() => navigate(item.path)}
+            selected={location.pathname === item.path}     // Destaca item ativo
+            onClick={() => navigate(item.path)}            // Navega ao clicar
           >
             <ListItemIcon>{item.icon}</ListItemIcon>
             <ListItemText primary={item.text} />
@@ -2431,22 +3530,44 @@ import RoleForm from './pages/Roles/RoleForm';
 import PermissionsList from './pages/Permissions/PermissionsList';
 import PermissionForm from './pages/Permissions/PermissionForm';
 
+/**
+ * Componente App — define TODAS as rotas da aplicacao.
+ *
+ * ESTRUTURA DE PROTECAO (nested routes):
+ *
+ * /login, /register                    -> PUBLICAS (qualquer um)
+ * <PrivateRoute>                        -> Exige autenticacao (JWT valido)
+ *   <MainLayout>                        -> Header + Sidebar + Outlet
+ *     /                                 -> Dashboard (qualquer autenticado)
+ *     /categories, /products            -> Listagem (qualquer autenticado)
+ *     <RoleRoute roles={['admin', 'manager']}>
+ *       /categories/new, /categories/:id/edit  -> Criar/editar (admin OU manager)
+ *       /products/new, /products/:id/edit
+ *       /operations/new, /operations/:id/edit
+ *     <RoleRoute roles={['admin']}>
+ *       /users, /roles, /permissions    -> Gestao ACL (SOMENTE admin)
+ */
 export default function App() {
   return (
     <Routes>
-      {/* Rotas publicas */}
+      {/* ======== ROTAS PUBLICAS ======== */}
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
 
-      {/* Rotas autenticadas */}
+      {/* ======== ROTAS AUTENTICADAS ======== */}
+      {/* PrivateRoute verifica JWT -> se invalido, redireciona para /login */}
       <Route element={<PrivateRoute />}>
         <Route element={<MainLayout />}>
+
+          {/* Dashboard: qualquer usuario autenticado */}
           <Route path="/" element={<Dashboard />} />
+
+          {/* Listagens: qualquer usuario autenticado (inclusive "user" com role basica) */}
           <Route path="/categories" element={<CategoriesList />} />
           <Route path="/operations" element={<OperationsList />} />
           <Route path="/products" element={<ProductsList />} />
 
-          {/* Admin + Manager: podem criar/editar */}
+          {/* ======== ADMIN + MANAGER: criar/editar ======== */}
           <Route element={<RoleRoute roles={['admin', 'manager']} />}>
             <Route path="/categories/new" element={<CategoryForm />} />
             <Route path="/categories/:id/edit" element={<CategoryForm />} />
@@ -2456,7 +3577,7 @@ export default function App() {
             <Route path="/operations/:id/edit" element={<OperationsForm />} />
           </Route>
 
-          {/* Somente Admin: gestao de ACL */}
+          {/* ======== SOMENTE ADMIN: gestao de ACL ======== */}
           <Route element={<RoleRoute roles={['admin']} />}>
             <Route path="/users" element={<UsersList />} />
             <Route path="/users/new" element={<UserForm />} />
@@ -2475,16 +3596,6 @@ export default function App() {
 }
 ```
 
-**Estrutura de protecao das rotas:**
-
-```
-/login, /register          -> Publicas
-/                          -> Qualquer usuario autenticado
-/categories, /products     -> Qualquer usuario autenticado (leitura)
-/categories/new, etc.      -> Admin ou Manager (escrita)
-/users, /roles, /permissions -> Apenas Admin
-```
-
 Crie `src/main.tsx`:
 
 ```typescript
@@ -2497,6 +3608,17 @@ import { ThemeProvider } from './contexts/ThemeContext';
 import { AuthProvider } from './contexts/AuthContext';
 import App from './App';
 
+/**
+ * Ponto de entrada do frontend.
+ *
+ * HIERARQUIA DE PROVIDERS (de fora pra dentro):
+ * 1. StrictMode         -> Ativa verificacoes extras de desenvolvimento (React)
+ * 2. ThemeProvider       -> Gerencia dark/light mode (MUI)
+ * 3. LocalizationProvider -> Configura biblioteca de datas para DatePicker (dayjs)
+ * 4. BrowserRouter       -> Habilita roteamento SPA (History API do browser)
+ * 5. AuthProvider        -> Gerencia autenticacao (user, token, login, logout)
+ * 6. App                 -> Componente raiz com todas as rotas
+ */
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ThemeProvider>
@@ -2519,26 +3641,27 @@ createRoot(document.getElementById('root')!).render(
 ### Opcao 1: Docker Compose (recomendada)
 
 ```bash
-# Na raiz do projeto
+# Na raiz do projeto — sobe os 3 servicos (postgres, backend, frontend)
 docker compose up --build
 
-# Em outro terminal, execute o seed para popular o banco
+# Em outro terminal, execute o seed para popular o banco com dados iniciais
 docker compose exec backend npm run seed
 ```
 
 Acesse:
 
-| Servico | URL |
-|---------|-----|
-| Frontend | http://localhost:5173 |
-| Backend API | http://localhost:3000/api |
-| Swagger | http://localhost:3000/api/docs |
+| Servico | URL | Descricao |
+|---------|-----|-----------|
+| Frontend | http://localhost:5173 | Aplicacao React (SPA) |
+| Backend API | http://localhost:3000/api | Endpoints REST |
+| Swagger | http://localhost:3000/docs | Documentacao interativa da API |
 
 ### Opcao 2: Desenvolvimento local
 
 **Terminal 1 — PostgreSQL (via Docker):**
 
 ```bash
+# Sobe apenas o banco de dados
 docker compose up postgres
 ```
 
@@ -2546,153 +3669,165 @@ docker compose up postgres
 
 ```bash
 cd backend
-npm install
-npm run seed        # Popular banco com dados iniciais
-npm run start:dev   # Inicia com hot-reload
+npm install              # Instala dependencias
+npm run seed             # Popula banco com dados iniciais
+npm run start:dev        # Inicia com hot-reload (recompila ao salvar)
 ```
 
 **Terminal 3 — Frontend:**
 
 ```bash
 cd frontend
-npm install
-npm run dev         # Inicia com hot-reload na porta 5173
+npm install              # Instala dependencias
+npm run dev              # Inicia Vite dev server com HMR na porta 5173
 ```
 
 ---
 
 ## 7. Credenciais de Teste
 
-Apos executar o seed, use estas credenciais para login:
+Apos executar o seed (`npm run seed`), use estas credenciais para login:
 
-| Email | Senha | Role | Acesso |
-|-------|-------|------|--------|
-| `admin@example.com` | `123456` | admin | Acesso total (todas as 24 permissions) |
-| `manager@example.com` | `123456` | manager | Categorias, Produtos e Operacoes (CRUD completo) |
-| `user@example.com` | `123456` | user | Somente leitura (view) em categorias, produtos e operacoes |
+| Email | Senha | Role | Acesso | Permissions |
+|-------|-------|------|--------|-------------|
+| `admin@example.com` | `123456` | admin | **Acesso total** | Todas as 24 permissions (6 modulos x 4 acoes) |
+| `manager@example.com` | `123456` | manager | Categorias + Produtos + Operacoes | 12 permissions (CRUD de 3 modulos) |
+| `user@example.com` | `123456` | user | **Somente leitura** | 3 permissions (view de categorias, produtos e operacoes) |
+
+**Como testar os diferentes niveis de acesso:**
+
+1. Faca login como `user@example.com` — veja que o sidebar NAO mostra Users/Roles/Permissions e os botoes de criar/editar/excluir ficam ocultos
+2. Faca login como `manager@example.com` — veja que pode criar/editar/excluir categorias, produtos e operacoes, mas NAO pode acessar Users/Roles/Permissions
+3. Faca login como `admin@example.com` — acesso total a todos os modulos
 
 ---
 
 ## 8. Diagrama do Banco de Dados
 
 ```
-┌──────────────┐       ┌──────────────────┐       ┌──────────────┐
-│  permissions │       │ role_permissions  │       │    roles     │
-├──────────────┤       ├──────────────────┤       ├──────────────┤
-│ id (PK/UUID) │◄──────│ permission_id    │       │ id (PK/UUID) │
-│ name         │       │ role_id          │──────►│ name         │
-│ description  │       └──────────────────┘       │ description  │
-│ createdAt    │                                  │ createdAt    │
-│ updatedAt    │                                  │ updatedAt    │
-└──────────────┘                                  └──────┬───────┘
-                                                         │
-                       ┌──────────────────┐              │
-                       │   user_roles     │              │
-                       ├──────────────────┤              │
-                       │ user_id          │       ┌──────┴───────┐
-                       │ role_id          │──────►│    users     │
-                       └──────────────────┘       ├──────────────┤
-                                                  │ id (PK/UUID) │
-                                                  │ name         │
-                                                  │ email        │
-                                                  │ password     │
-                                                  │ isActive     │
-                                                  │ createdAt    │
-                                                  │ updatedAt    │
-                                                  └──────────────┘
+┌──────────────────┐       ┌────────────────────┐       ┌──────────────────┐
+│   permissions    │       │  role_permissions   │       │      roles       │
+│   (24 registros) │       │  (tabela pivot)     │       │   (3 registros)  │
+├──────────────────┤       ├────────────────────┤       ├──────────────────┤
+│ id (PK, UUID)    │◄──────│ permission_id (FK)  │       │ id (PK, UUID)    │
+│ name (unique)    │       │ role_id (FK)        │──────►│ name (unique)    │
+│ description      │       └────────────────────┘       │ description      │
+│ createdAt        │                                    │ createdAt        │
+│ updatedAt        │                                    │ updatedAt        │
+└──────────────────┘                                    └────────┬─────────┘
+                                                                 │
+                             ┌────────────────────┐              │
+                             │    user_roles      │              │
+                             │   (tabela pivot)   │              │
+                             ├────────────────────┤              │
+                             │ user_id (FK)       │       ┌──────┴─────────┐
+                             │ role_id (FK)       │──────►│     users      │
+                             └────────────────────┘       │  (3 registros) │
+                                                          ├──────────────────┤
+                                                          │ id (PK, UUID)    │
+                                                          │ name             │
+                                                          │ email (unique)   │
+                                                          │ password (hidden)│
+                                                          │ isActive         │
+                                                          │ createdAt        │
+                                                          │ updatedAt        │
+                                                          └──────────────────┘
 
-┌──────────────┐       ┌──────────────┐       ┌──────────────┐
-│  categories  │       │   products   │       │  operations  │
-├──────────────┤       ├──────────────┤       ├──────────────┤
-│ id (PK/UUID) │◄──FK──│ categoryId   │       │ id (PK/UUID) │
-│ name         │       │ id (PK/UUID) │       │ name         │
-│ description  │       │ name         │       │ status       │
-│ isActive     │       │ description  │       │ createdAt    │
-│ createdAt    │       │ price        │       │ updatedAt    │
-│ updatedAt    │       │ isActive     │       └──────────────┘
-└──────────────┘       │ createdAt    │
-                       │ updatedAt    │
-                       └──────────────┘
+┌──────────────────┐       ┌──────────────────┐       ┌──────────────────┐
+│   categories     │       │    products      │       │   operations     │
+│  (6 registros)   │       │  (6 registros)   │       │                  │
+├──────────────────┤       ├──────────────────┤       ├──────────────────┤
+│ id (PK, UUID)    │◄──FK──│ categoryId (FK)  │       │ id (PK, UUID)    │
+│ name (unique)    │       │ id (PK, UUID)    │       │ name             │
+│ description      │       │ name             │       │ status           │
+│ isActive         │       │ description      │       │ createdAt        │
+│ createdAt        │       │ price (decimal)  │       │ updatedAt        │
+│ updatedAt        │       │ isActive         │       └──────────────────┘
+└──────────────────┘       │ createdAt        │
+                           │ updatedAt        │
+                           └──────────────────┘
 ```
 
 **Tabelas pivot (ManyToMany):**
-- `role_permissions` — Liga roles a permissions. Uma role pode ter N permissions.
-- `user_roles` — Liga users a roles. Um user pode ter N roles.
+- `role_permissions` — Liga roles a permissions. Uma role pode ter N permissions. Uma permission pode estar em N roles.
+- `user_roles` — Liga users a roles. Um user pode ter N roles. Uma role pode pertencer a N users.
 
-**Relacoes diretas:**
-- `products.categoryId -> categories.id` — Um produto pertence a uma categoria (ManyToOne).
+**Relacoes diretas (ManyToOne/OneToMany):**
+- `products.categoryId -> categories.id` — Um produto pertence a UMA categoria. Uma categoria tem N produtos.
 
 ---
 
 ## 9. Endpoints da API
 
+Todos os endpoints usam o prefixo `/api`. Exemplo: `GET http://localhost:3000/api/categories`.
+
 ### Auth — `/api/auth`
 
-| Metodo | Rota | Acesso | Descricao |
-|--------|------|--------|-----------|
-| POST | `/register` | Publico | Registrar usuario |
-| POST | `/login` | Publico | Login (retorna JWT) |
-| GET | `/profile` | Autenticado | Dados do usuario logado |
+| Metodo | Rota | Acesso | Descricao | Body/Params |
+|--------|------|--------|-----------|-------------|
+| POST | `/register` | Publico | Registrar usuario | `{ name, email, password }` |
+| POST | `/login` | Publico | Login (retorna JWT) | `{ email, password }` |
+| GET | `/profile` | Autenticado | Dados do usuario logado | - |
 
 ### Categories — `/api/categories`
 
-| Metodo | Rota | Acesso | Descricao |
-|--------|------|--------|-----------|
-| GET | `/` | Autenticado | Listar com paginacao e filtros |
-| GET | `/:id` | Autenticado | Detalhe |
-| POST | `/` | Admin, Manager | Criar |
-| PATCH | `/:id` | Admin, Manager | Atualizar |
-| DELETE | `/:id` | Admin, Manager | Remover |
+| Metodo | Rota | Acesso | Descricao | Body/Params |
+|--------|------|--------|-----------|-------------|
+| GET | `/` | Autenticado | Listar com paginacao e filtros | `?page=1&limit=10&name=&isActive=` |
+| GET | `/:id` | Autenticado | Detalhe por ID | - |
+| POST | `/` | Admin, Manager | Criar | `{ name, description?, isActive? }` |
+| PATCH | `/:id` | Admin, Manager | Atualizar | `{ name?, description?, isActive? }` |
+| DELETE | `/:id` | Admin, Manager | Remover | - |
 
 ### Products — `/api/products`
 
-| Metodo | Rota | Acesso | Descricao |
-|--------|------|--------|-----------|
-| GET | `/` | Autenticado | Listar com paginacao e filtros |
-| GET | `/:id` | Autenticado | Detalhe (inclui categoria) |
-| POST | `/` | Admin, Manager | Criar |
-| PATCH | `/:id` | Admin, Manager | Atualizar |
-| DELETE | `/:id` | Admin, Manager | Remover |
+| Metodo | Rota | Acesso | Descricao | Body/Params |
+|--------|------|--------|-----------|-------------|
+| GET | `/` | Autenticado | Listar com paginacao e filtros | `?page=1&limit=10&name=&categoryId=&priceMin=&priceMax=` |
+| GET | `/:id` | Autenticado | Detalhe (inclui categoria) | - |
+| POST | `/` | Admin, Manager | Criar | `{ name, price, categoryId, description?, isActive? }` |
+| PATCH | `/:id` | Admin, Manager | Atualizar | `{ name?, price?, categoryId?, description?, isActive? }` |
+| DELETE | `/:id` | Admin, Manager | Remover | - |
 
 ### Operations — `/api/operations`
 
-| Metodo | Rota | Acesso | Descricao |
-|--------|------|--------|-----------|
-| GET | `/` | Autenticado | Listar com paginacao e filtros |
-| GET | `/:id` | Autenticado | Detalhe |
-| POST | `/` | Admin, Manager | Criar |
-| PATCH | `/:id` | Admin, Manager | Atualizar |
-| DELETE | `/:id` | Admin, Manager | Remover |
+| Metodo | Rota | Acesso | Descricao | Body/Params |
+|--------|------|--------|-----------|-------------|
+| GET | `/` | Autenticado | Listar com paginacao e filtros | `?page=1&limit=10&name=&status=` |
+| GET | `/:id` | Autenticado | Detalhe | - |
+| POST | `/` | Admin, Manager | Criar | `{ name, status? }` |
+| PATCH | `/:id` | Admin, Manager | Atualizar | `{ name?, status? }` |
+| DELETE | `/:id` | Admin, Manager | Remover | - |
 
 ### Users — `/api/users`
 
-| Metodo | Rota | Acesso | Descricao |
-|--------|------|--------|-----------|
-| GET | `/` | Admin | Listar com paginacao e filtros |
-| GET | `/:id` | Admin | Detalhe (inclui roles e permissoes) |
-| POST | `/` | Admin | Criar usuario |
-| PATCH | `/:id` | Admin | Atualizar (nome, roles, status) |
-| DELETE | `/:id` | Admin | Desativar (soft delete) |
+| Metodo | Rota | Acesso | Descricao | Body/Params |
+|--------|------|--------|-----------|-------------|
+| GET | `/` | Admin | Listar com paginacao e filtros | `?page=1&limit=10&name=&email=&role=&isActive=` |
+| GET | `/:id` | Admin | Detalhe (inclui roles e permissoes) | - |
+| POST | `/` | Admin | Criar usuario | `{ name, email, password, roleIds? }` |
+| PATCH | `/:id` | Admin | Atualizar (nome, roles, status) | `{ name?, isActive?, roleIds? }` |
+| DELETE | `/:id` | Admin | Desativar (soft delete) | - |
 
 ### Roles — `/api/roles`
 
-| Metodo | Rota | Acesso | Descricao |
-|--------|------|--------|-----------|
-| GET | `/` | Autenticado | Listar roles com paginacao |
-| GET | `/:id` | Autenticado | Detalhe (inclui permissoes) |
-| POST | `/` | Admin | Criar role |
-| PATCH | `/:id` | Admin | Atualizar role e permissoes |
-| DELETE | `/:id` | Admin | Remover role |
+| Metodo | Rota | Acesso | Descricao | Body/Params |
+|--------|------|--------|-----------|-------------|
+| GET | `/` | Autenticado | Listar roles com paginacao | `?page=1&limit=10&name=` |
+| GET | `/:id` | Autenticado | Detalhe (inclui permissoes) | - |
+| POST | `/` | Admin | Criar role | `{ name, description?, permissionIds? }` |
+| PATCH | `/:id` | Admin | Atualizar role e permissoes | `{ name?, description?, permissionIds? }` |
+| DELETE | `/:id` | Admin | Remover role | - |
 
 ### Permissions — `/api/permissions`
 
-| Metodo | Rota | Acesso | Descricao |
-|--------|------|--------|-----------|
-| GET | `/` | Autenticado | Listar permissoes |
-| GET | `/:id` | Autenticado | Detalhe |
-| POST | `/` | Admin | Criar permissao |
-| PATCH | `/:id` | Admin | Atualizar permissao |
-| DELETE | `/:id` | Admin | Remover permissao |
+| Metodo | Rota | Acesso | Descricao | Body/Params |
+|--------|------|--------|-----------|-------------|
+| GET | `/` | Autenticado | Listar permissoes | `?page=1&limit=10&name=` |
+| GET | `/:id` | Autenticado | Detalhe | - |
+| POST | `/` | Admin | Criar permissao | `{ name, description? }` |
+| PATCH | `/:id` | Admin | Atualizar permissao | `{ name?, description? }` |
+| DELETE | `/:id` | Admin | Remover permissao | - |
 
 ---
 
@@ -2701,55 +3836,179 @@ Apos executar o seed, use estas credenciais para login:
 ### Registro e Login
 
 ```
-POST /api/auth/register  { name, email, password }
-  -> Backend faz hash bcrypt(password, 12)
-  -> Salva usuario no banco
-  -> Retorna { id, name, email }
+1. REGISTRO (POST /api/auth/register)
+   Cliente envia: { name: "Novo", email: "novo@email.com", password: "123456" }
+     |
+     v
+   Backend: bcrypt.hash("123456", 12)  ->  "$2b$12$xK8v..."  (hash irreversivel)
+     |
+     v
+   Salva no banco: { name, email, password: "$2b$12$xK8v..." }
+     |
+     v
+   Retorna: { id, name, email }  (SEM password, SEM token)
+   O usuario deve fazer login separadamente.
 
-POST /api/auth/login  { email, password }
-  -> Backend busca usuario por email (com password)
-  -> Compara bcrypt(password, hash)
-  -> Se valido, gera JWT com { sub: userId, email }
-  -> Retorna { accessToken: "eyJ..." }
+2. LOGIN (POST /api/auth/login)
+   Cliente envia: { email: "admin@example.com", password: "123456" }
+     |
+     v
+   Backend busca usuario por email (COM password, via .addSelect)
+     |
+     v
+   bcrypt.compare("123456", "$2b$12$xK8v...")  ->  true (senha correta)
+     |
+     v
+   Gera JWT: jwt.sign({ sub: "uuid", email: "admin@example.com" }, SECRET, { expiresIn: "1d" })
+     |
+     v
+   Retorna: { accessToken: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..." }
+
+3. FRONTEND salva o token:
+   localStorage.setItem('token', 'eyJhbG...');
+   Chama GET /api/auth/profile para carregar dados do usuario
 ```
 
-### Request Autenticada
+### Request Autenticada (passo a passo)
 
 ```
-Frontend envia: Authorization: Bearer <JWT>
-  |
-  v
-JwtAuthGuard -> Verifica se rota eh @Public()
-  |              Se sim, passa direto
-  |              Se nao, valida o JWT
-  v
-JwtStrategy.validate() -> Decodifica o JWT
-  |                        Busca user + roles + permissions
-  |                        Coloca tudo em req.user
-  v
-RolesGuard -> Verifica @Roles() e @Permissions()
-  |            Se nao tem decorator, permite
-  |            Se tem, verifica se user.roles/permissions inclui
-  v
-Controller -> Service -> Response
+Frontend envia: GET /api/users
+Headers: { Authorization: "Bearer eyJhbGciOi..." }
+  │
+  ▼
+┌─────────────────────────────────────────┐
+│ ETAPA 1: JwtAuthGuard                  │
+│                                         │
+│ Verifica: rota tem @Public()?           │
+│   - SIM -> Permite acesso sem token     │
+│   - NAO -> Prossegue para validacao JWT │
+│                                         │
+│ Delega para Passport: valida assinatura │
+│ do JWT com JWT_SECRET. Se invalido ou   │
+│ expirado -> 401 Unauthorized            │
+└─────────────────┬───────────────────────┘
+                  │ Token valido
+                  ▼
+┌─────────────────────────────────────────┐
+│ ETAPA 2: JwtStrategy.validate()        │
+│                                         │
+│ Recebe payload decodificado:            │
+│   { sub: "uuid-123", email: "admin@.." }│
+│                                         │
+│ Busca usuario no banco COM roles e      │
+│ permissions (3 tabelas via JOIN).        │
+│                                         │
+│ Faz "flatten" das permissions:           │
+│   roles[0].permissions -> Set            │
+│   roles[1].permissions -> Set            │
+│   Resultado: ["users.view", "users.     │
+│   create", "categories.view", ...]       │
+│                                         │
+│ Retorna objeto que vira req.user:        │
+│   { id, email, name, roles, permissions }│
+└─────────────────┬───────────────────────┘
+                  │ req.user preenchido
+                  ▼
+┌─────────────────────────────────────────┐
+│ ETAPA 3: RolesGuard                    │
+│                                         │
+│ Le metadados da rota:                   │
+│   @Roles('admin') -> requiredRoles      │
+│   @Permissions() -> requiredPermissions │
+│                                         │
+│ Verifica:                               │
+│   - Sem decorators -> PERMITE           │
+│   - Com @Roles -> user tem a role?      │
+│   - Com @Permissions -> user tem a perm?│
+│                                         │
+│ Se nenhum criterio atendido -> 403      │
+└─────────────────┬───────────────────────┘
+                  │ Autorizado
+                  ▼
+┌─────────────────────────────────────────┐
+│ ETAPA 4: Controller -> Service -> DB   │
+│                                         │
+│ UsersController.findAll()               │
+│   -> UsersService.findAll(filter)       │
+│     -> QueryBuilder + paginate()        │
+│       -> SQL: SELECT * FROM users ...   │
+│                                         │
+│ Retorna: { data: [...], total, page }   │
+└─────────────────────────────────────────┘
 ```
 
-### Modelo RBAC
-
-```
-User  <--N:N-->  Role  <--N:N-->  Permission
-       user_roles        role_permissions
-
-Exemplo:
-  User "Admin" -> Role "admin" -> 24 permissions (acesso total)
-  User "Manager" -> Role "manager" -> 12 permissions (categorias + produtos + operacoes)
-  User "Regular" -> Role "user" -> 3 permissions (somente view)
-```
-
-### Permissoes por Role
+### Permissoes por Role (resumo)
 
 | Role | users | categories | products | operations | roles | permissions |
 |------|-------|------------|----------|------------|-------|-------------|
-| admin | CRUD | CRUD | CRUD | CRUD | CRUD | CRUD |
-| manager | - | CRUD | CRUD | CRUD | - | - |
-| user | - | view | view | view | - | - |
+| **admin** | CRUD | CRUD | CRUD | CRUD | CRUD | CRUD |
+| **manager** | - | CRUD | CRUD | CRUD | - | - |
+| **user** | - | view | view | view | - | - |
+
+---
+
+## 11. Solucao de Problemas (Troubleshooting)
+
+### Erro: `ERR_UNKNOWN_FILE_EXTENSION ".ts"`
+
+**Causa**: O script de seed esta tentando executar TypeScript com `ts-node --esm`, que tem problemas com a configuracao `"module": "nodenext"`.
+
+**Solucao**: Use `npx tsx` ao inves de `ts-node`:
+```json
+"seed": "npx tsx src/database/seed.ts"
+```
+
+### Erro: `Cannot find module '...entity.js'`
+
+**Causa**: Ao usar `ts-node` no modo CommonJS, ele nao resolve imports com extensao `.js` para arquivos `.ts`.
+
+**Solucao**: Use `npx tsx` que lida com ambos os formatos automaticamente.
+
+### Swagger carregando infinitamente
+
+**Causa 1**: O pacote `@nestjs/swagger` nao esta instalado.
+```bash
+npm install @nestjs/swagger
+```
+
+**Causa 2**: O caminho do Swagger esta conflitando com o `setGlobalPrefix('api')`.
+```typescript
+// ERRADO (causa conflito com o prefixo):
+SwaggerModule.setup('api/docs', app, document);
+
+// CORRETO:
+SwaggerModule.setup('docs', app, document);
+// Acesse em: http://localhost:3000/docs
+```
+
+### Erro: `ECONNREFUSED` ao conectar no banco
+
+**Causa**: O PostgreSQL ainda nao esta pronto quando o backend tenta conectar.
+
+**Solucao**: No `docker-compose.yml`, use `depends_on` com `condition: service_healthy` para esperar o Postgres ficar pronto.
+
+### Erro: `401 Unauthorized` em todas as rotas
+
+**Causa**: Voce nao esta enviando o token JWT ou ele expirou.
+
+**Solucao**:
+1. Faca login via POST `/api/auth/login`
+2. Copie o `accessToken` da resposta
+3. Envie no header: `Authorization: Bearer <token>`
+
+### Frontend nao conecta na API
+
+**Causa**: CORS nao habilitado ou URL da API incorreta.
+
+**Solucao**:
+1. Verifique que `app.enableCors()` esta no `main.ts`
+2. Verifique a variavel `VITE_API_URL` no `.env` ou `docker-compose.yml`
+3. Confirme que o backend esta rodando na porta 3000
+
+### Dados nao aparecem apos o seed
+
+**Causa**: O seed foi executado em um banco diferente do que o backend esta usando.
+
+**Solucao**:
+1. Verifique que `DB_HOST` eh `localhost` (dev local) ou `postgres` (Docker)
+2. Execute o seed no mesmo contexto: `docker compose exec backend npm run seed` (Docker) ou `npm run seed` (local)

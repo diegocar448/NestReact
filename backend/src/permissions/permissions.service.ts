@@ -1,3 +1,7 @@
+/**
+ * Service de Permissoes — CRUD com validacao de unicidade do nome.
+ * Na atualizacao, verifica se o novo nome ja existe antes de salvar.
+ */
 import { Injectable, NotFoundException, ConflictException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -15,6 +19,7 @@ export class PermissionsService {
     private readonly permissionRepo: Repository<Permission>,
   ) {}
 
+  /** Lista permissoes com filtro por nome (ILIKE) e paginacao */
   async findAll(query: FilterPermissionDto): Promise<PaginatedResult<Permission>> {
     const qb = this.permissionRepo.createQueryBuilder('permission');
     if (query.name) {
@@ -29,10 +34,12 @@ export class PermissionsService {
     return permission;
   }
 
+  /** Busca varias permissoes por IDs — usado pelo RolesService ao associar permissoes */
   async findByIds(ids: string[]): Promise<Permission[]> {
     return this.permissionRepo.findByIds(ids);
   }
 
+  /** Cria permissao validando unicidade do nome (ConflictException se duplicado) */
   async create(dto: CreatePermissionDto): Promise<Permission> {
     const exists = await this.permissionRepo.findOne({ where: { name: dto.name } });
     if (exists) throw new ConflictException('Permissao com esse nome ja existe');
@@ -40,6 +47,7 @@ export class PermissionsService {
     return this.permissionRepo.save(permission);
   }
 
+  /** Atualiza permissao — verifica unicidade do nome se estiver sendo alterado */
   async update(id: string, dto: UpdatePermissionDto): Promise<Permission> {
     const permission = await this.findOne(id);
     if (dto.name && dto.name !== permission.name) {
@@ -50,6 +58,7 @@ export class PermissionsService {
     return this.permissionRepo.save(permission);
   }
 
+  /** Hard delete — remove a permissao definitivamente do banco */
   async remove(id: string): Promise<void> {
     const permission = await this.findOne(id);
     await this.permissionRepo.remove(permission);
