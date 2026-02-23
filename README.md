@@ -125,10 +125,11 @@ O admin com role "admin" herda as 24 permissions (6 modulos x 4 acoes).
    - 5.6 [Hooks customizados](#56-hooks-customizados)
    - 5.7 [Guards de rota](#57-guards-de-rota)
    - 5.8 [Layout (Header, Sidebar, MainLayout)](#58-layout-header-sidebar-mainlayout)
-   - 5.9 [Paginas de autenticacao](#59-paginas-de-autenticacao)
-   - 5.10 [Paginas CRUD (Categories, Products, Operations)](#510-paginas-crud-categories-products-operations)
-   - 5.11 [Paginas ACL (Users, Roles, Permissions)](#511-paginas-acl-users-roles-permissions)
-   - 5.12 [Rotas da aplicacao (App.tsx)](#512-rotas-da-aplicacao-apptsx)
+   - 5.9 [Dashboard](#59-dashboard)
+   - 5.10 [Paginas de autenticacao (Login, Register)](#510-paginas-de-autenticacao)
+   - 5.11 [Paginas CRUD (Categories, Products, Operations)](#511-paginas-crud-categories-products-operations)
+   - 5.12 [Paginas ACL (Users, Roles, Permissions)](#512-paginas-acl-users-roles-permissions)
+   - 5.13 [Rotas da aplicacao (App.tsx)](#513-rotas-da-aplicacao-apptsx)
 6. [Executando a Aplicacao](#6-executando-a-aplicacao)
 7. [Credenciais de Teste](#7-credenciais-de-teste)
 8. [Diagrama do Banco de Dados](#8-diagrama-do-banco-de-dados)
@@ -3162,6 +3163,97 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 }
 ```
 
+#### ThemeContext (Dark/Light Mode)
+
+Crie `src/contexts/ThemeContext.tsx`:
+
+```typescript
+import { createContext, useState, useMemo, useCallback, type ReactNode, useContext } from 'react';
+import { ThemeProvider as MuiThemeProvider, createTheme, CssBaseline } from '@mui/material';
+
+/**
+ * ThemeContext — gerencia o toggle entre dark mode e light mode.
+ *
+ * COMO FUNCIONA:
+ * 1. Armazena o modo atual ('light' | 'dark') no estado React
+ * 2. Persiste a preferencia no localStorage (sobrevive a reloads)
+ * 3. Cria dinamicamente um theme do MUI com createTheme()
+ * 4. Envolve a aplicacao com MuiThemeProvider para aplicar as cores
+ * 5. CssBaseline normaliza os estilos CSS base (reset) de acordo com o tema
+ *
+ * O useMemo garante que o theme so eh recriado quando o mode muda,
+ * evitando re-renders desnecessarios em toda a arvore de componentes.
+ */
+
+type ThemeMode = 'light' | 'dark';
+
+interface ThemeContextType {
+  mode: ThemeMode;
+  toggleTheme: () => void;
+}
+
+const ThemeContext = createContext<ThemeContextType>(null!);
+
+/** Hook para acessar o ThemeContext — uso: const { mode, toggleTheme } = useTheme(); */
+export const useTheme = () => useContext(ThemeContext);
+
+export function ThemeProvider({ children }: { children: ReactNode }) {
+  /**
+   * Inicializa o mode lendo do localStorage.
+   * Se nao houver preferencia salva, usa 'light' como padrao.
+   * O lazy initializer (() => ...) evita ler o localStorage a cada render.
+   */
+  const [mode, setMode] = useState<ThemeMode>(
+    () => (localStorage.getItem('themeMode') as ThemeMode) || 'light'
+  );
+
+  /**
+   * Alterna entre light e dark mode.
+   * Salva a nova preferencia no localStorage para persistir entre reloads.
+   */
+  const toggleTheme = useCallback(() => {
+    setMode((prev) => {
+      const next = prev === 'light' ? 'dark' : 'light';
+      localStorage.setItem('themeMode', next);
+      return next;
+    });
+  }, []);
+
+  /**
+   * Cria o theme do MUI dinamicamente.
+   * useMemo evita recriar o theme se o mode nao mudou.
+   * Voce pode customizar cores, tipografia, etc. dentro do createTheme.
+   */
+  const theme = useMemo(() => createTheme({
+    palette: {
+      mode,    // 'light' ou 'dark' — MUI ajusta todas as cores automaticamente
+    },
+  }), [mode]);
+
+  return (
+    <ThemeContext.Provider value={{ mode, toggleTheme }}>
+      <MuiThemeProvider theme={theme}>
+        {/* CssBaseline aplica reset CSS e cores de fundo baseadas no tema */}
+        <CssBaseline />
+        {children}
+      </MuiThemeProvider>
+    </ThemeContext.Provider>
+  );
+}
+```
+
+> **Conceito**: O `createTheme({ palette: { mode } })` do MUI ajusta automaticamente TODAS as cores dos componentes (backgrounds, textos, borders) para dark ou light mode. Voce nao precisa mudar CSS manualmente — basta alternar o `mode`.
+
+> **Para usar no Header**, adicione um botao de toggle:
+> ```typescript
+> import { useTheme } from '../../contexts/ThemeContext';
+> const { mode, toggleTheme } = useTheme();
+> // No JSX:
+> <IconButton color="inherit" onClick={toggleTheme}>
+>   {mode === 'dark' ? <LightMode /> : <DarkMode />}
+> </IconButton>
+> ```
+
 ### 5.6 Hooks customizados
 
 #### `useAuth`
@@ -3404,6 +3496,65 @@ export default function MainLayout() {
 }
 ```
 
+#### Header
+
+Crie `src/components/Layout/Header.tsx`:
+
+```typescript
+import { AppBar, Toolbar, Typography, IconButton, Box, Button } from '@mui/material';
+import { Logout as LogoutIcon, DarkMode, LightMode } from '@mui/icons-material';
+import { useAuth } from '../../hooks/useAuth';
+
+/**
+ * Header — barra superior fixa da aplicacao (AppBar do MUI).
+ *
+ * FUNCIONALIDADES:
+ * 1. Exibe o titulo da aplicacao no lado esquerdo
+ * 2. Mostra o nome do usuario logado
+ * 3. Botao de toggle dark/light mode (se ThemeContext disponivel)
+ * 4. Botao de logout no lado direito
+ *
+ * O zIndex alto (drawer + 1) garante que o Header fique ACIMA do Sidebar.
+ * Isso eh necessario porque o Sidebar tem variant="permanent" (sempre visivel).
+ */
+export default function Header() {
+  const { user, logout } = useAuth();
+
+  return (
+    <AppBar
+      position="fixed"
+      sx={{ zIndex: (theme) => theme.zIndex.drawer + 1 }}  // Acima do Sidebar
+    >
+      <Toolbar>
+        {/* Titulo da aplicacao */}
+        <Typography variant="h6" noWrap sx={{ flexGrow: 1 }}>
+          NestReact Admin
+        </Typography>
+
+        {/* Informacoes e acoes do usuario */}
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          {/* Nome do usuario logado */}
+          <Typography variant="body2">
+            {user?.name}
+          </Typography>
+
+          {/* Botao de logout */}
+          <Button
+            color="inherit"
+            startIcon={<LogoutIcon />}
+            onClick={logout}
+          >
+            Sair
+          </Button>
+        </Box>
+      </Toolbar>
+    </AppBar>
+  );
+}
+```
+
+> **Dica**: Para adicionar toggle dark/light mode, injete o ThemeContext aqui e adicione um `IconButton` com `<DarkMode />` ou `<LightMode />` ao lado do nome do usuario. Veja a secao sobre ThemeContext mais abaixo.
+
 #### Sidebar
 
 Crie `src/components/Layout/Sidebar.tsx`:
@@ -3481,31 +3632,1159 @@ export default function Sidebar() {
 }
 ```
 
-### 5.9 Paginas de autenticacao
+### 5.9 Dashboard
 
-- **Login** (`src/pages/Login.tsx`): Formulario com email e senha. Chama `login()` do AuthContext. Redireciona para `/` ao autenticar.
-- **Register** (`src/pages/Register.tsx`): Formulario com nome, email e senha. Chama `register()`. Redireciona para `/login` apos cadastro.
+Crie `src/pages/Dashboard.tsx`:
 
-### 5.10 Paginas CRUD (Categories, Products, Operations)
+```typescript
+import { Typography, Box, Paper, Grid } from '@mui/material';
+import {
+  Category as CategoryIcon, Inventory as ProductIcon,
+  Build as OperationIcon, People as PeopleIcon,
+} from '@mui/icons-material';
+import { useAuth } from '../hooks/useAuth';
 
-Cada modulo tem 2 paginas:
+/**
+ * Dashboard — pagina inicial apos login.
+ *
+ * Mostra um resumo visual com cards de acesso rapido a cada modulo.
+ * O conteudo varia conforme a role do usuario:
+ * - admin: ve todos os cards (incluindo Users, Roles, Permissions)
+ * - manager/user: ve apenas Categories, Products, Operations
+ *
+ * Esta eh uma versao basica. Em producao, voce pode adicionar:
+ * - Contadores reais (total de produtos, categorias, etc.) via API
+ * - Graficos com bibliotecas como Chart.js ou Recharts
+ * - Atividades recentes
+ */
+export default function Dashboard() {
+  const { user, hasRole } = useAuth();
 
-1. **Lista** (`XxxList.tsx`): Usa `useServerDataGrid` + `DataGrid` do MUI. Inclui filtros, paginacao server-side e ordenacao server-side.
-2. **Formulario** (`XxxForm.tsx`): Formulario de criacao/edicao. Detecta `id` na URL para saber se eh edicao.
+  // Cards visiveis para todos os usuarios autenticados
+  const cards = [
+    { title: 'Categorias', icon: <CategoryIcon sx={{ fontSize: 40 }} />, color: '#1976d2' },
+    { title: 'Produtos', icon: <ProductIcon sx={{ fontSize: 40 }} />, color: '#2e7d32' },
+    { title: 'Operacoes', icon: <OperationIcon sx={{ fontSize: 40 }} />, color: '#ed6c02' },
+  ];
 
-Todas as listas incluem:
-- Campos de filtro (TextField, Select, DatePicker)
-- Botao "Limpar filtros" (`FilterAltOff`)
-- Coluna de acoes por linha (editar/excluir)
-- Dialogo de confirmacao para exclusao (`ConfirmDialog`)
+  // Cards adicionais para admin
+  if (hasRole(['admin'])) {
+    cards.push(
+      { title: 'Usuarios', icon: <PeopleIcon sx={{ fontSize: 40 }} />, color: '#9c27b0' },
+    );
+  }
 
-### 5.11 Paginas ACL (Users, Roles, Permissions)
+  return (
+    <Box>
+      <Typography variant="h4" gutterBottom>
+        Bem-vindo, {user?.name}!
+      </Typography>
+      <Typography variant="body1" color="text.secondary" sx={{ mb: 3 }}>
+        Role: {user?.roles?.map((r) => r.name).join(', ')}
+      </Typography>
 
-- **Users**: Lista com filtro por nome, email, role, status e data. Formulario com checkboxes para selecionar roles.
-- **Roles**: Lista com chips mostrando permissions. Formulario com checkboxes agrupados por modulo (categories, products, etc.) com "selecionar todos por modulo".
-- **Permissions**: Lista simples com nome e descricao. Formulario com nome (ex: `categories.create`) e descricao.
+      <Grid container spacing={3}>
+        {cards.map((card) => (
+          <Grid item xs={12} sm={6} md={3} key={card.title}>
+            <Paper
+              sx={{
+                p: 3, display: 'flex', alignItems: 'center', gap: 2,
+                borderLeft: `4px solid ${card.color}`,
+              }}
+              elevation={2}
+            >
+              <Box sx={{ color: card.color }}>{card.icon}</Box>
+              <Typography variant="h6">{card.title}</Typography>
+            </Paper>
+          </Grid>
+        ))}
+      </Grid>
+    </Box>
+  );
+}
+```
 
-### 5.12 Rotas da aplicacao (App.tsx)
+### 5.10 Paginas de autenticacao
+
+#### Login
+
+Crie `src/pages/Login.tsx`:
+
+```typescript
+import { useState } from 'react';
+import {
+  Box, Paper, TextField, Button, Typography, Alert, Link as MuiLink,
+} from '@mui/material';
+import { Link, useNavigate } from 'react-router-dom';
+import { useAuth } from '../hooks/useAuth';
+
+/**
+ * Login — pagina publica de autenticacao.
+ *
+ * FLUXO:
+ * 1. Usuario preenche email e senha
+ * 2. Ao clicar "Entrar", chama login() do AuthContext
+ * 3. login() faz POST /api/auth/login e salva o JWT
+ * 4. Se sucesso, navega para "/" (Dashboard)
+ * 5. Se erro (credenciais incorretas), mostra mensagem de erro
+ *
+ * DESIGN:
+ * - Centralizado na tela com maxWidth de 400px
+ * - Paper com elevacao para dar destaque ao formulario
+ * - Link para pagina de registro para novos usuarios
+ */
+export default function Login() {
+  const navigate = useNavigate();
+  const { login } = useAuth();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();     // Evita reload da pagina (comportamento padrao de forms)
+    setError('');           // Limpa erro anterior
+    setLoading(true);
+
+    try {
+      await login(email, password);   // Chama AuthContext.login()
+      navigate('/');                  // Redireciona para Dashboard
+    } catch (err: any) {
+      // Mostra mensagem de erro da API ou mensagem generica
+      setError(err.response?.data?.message || 'Erro ao fazer login');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Box
+      sx={{
+        minHeight: '100vh', display: 'flex',
+        alignItems: 'center', justifyContent: 'center',
+        bgcolor: 'background.default',
+      }}
+    >
+      <Paper sx={{ p: 4, maxWidth: 400, width: '100%' }} elevation={3}>
+        <Typography variant="h5" align="center" gutterBottom>
+          Login
+        </Typography>
+
+        {/* Alert de erro — so aparece quando ha erro */}
+        {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+
+        <form onSubmit={handleSubmit}>
+          <TextField
+            label="Email"
+            type="email"
+            fullWidth
+            required
+            margin="normal"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+          <TextField
+            label="Senha"
+            type="password"
+            fullWidth
+            required
+            margin="normal"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+          <Button
+            type="submit"
+            variant="contained"
+            fullWidth
+            size="large"
+            disabled={loading}
+            sx={{ mt: 2 }}
+          >
+            {loading ? 'Entrando...' : 'Entrar'}
+          </Button>
+        </form>
+
+        <Typography align="center" sx={{ mt: 2 }}>
+          Nao tem conta?{' '}
+          <MuiLink component={Link} to="/register">
+            Cadastre-se
+          </MuiLink>
+        </Typography>
+      </Paper>
+    </Box>
+  );
+}
+```
+
+#### Register
+
+Crie `src/pages/Register.tsx`:
+
+```typescript
+import { useState } from 'react';
+import {
+  Box, Paper, TextField, Button, Typography, Alert, Link as MuiLink,
+} from '@mui/material';
+import { Link, useNavigate } from 'react-router-dom';
+import { useAuth } from '../hooks/useAuth';
+
+/**
+ * Register — pagina publica de cadastro de novos usuarios.
+ *
+ * FLUXO:
+ * 1. Usuario preenche nome, email e senha
+ * 2. Ao clicar "Cadastrar", chama register() do AuthContext
+ * 3. register() faz POST /api/auth/register
+ * 4. Se sucesso, redireciona para /login (NAO faz login automatico)
+ * 5. Se erro (email ja existe), mostra mensagem de erro
+ *
+ * NOTA: Usuarios registrados por esta pagina NAO recebem role nenhuma.
+ * O admin deve atribuir roles manualmente pela pagina de Users.
+ */
+export default function Register() {
+  const navigate = useNavigate();
+  const { register } = useAuth();
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+
+    try {
+      await register(name, email, password);
+      navigate('/login');   // Redireciona para login apos cadastro bem-sucedido
+    } catch (err: any) {
+      setError(err.response?.data?.message || 'Erro ao cadastrar');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Box
+      sx={{
+        minHeight: '100vh', display: 'flex',
+        alignItems: 'center', justifyContent: 'center',
+        bgcolor: 'background.default',
+      }}
+    >
+      <Paper sx={{ p: 4, maxWidth: 400, width: '100%' }} elevation={3}>
+        <Typography variant="h5" align="center" gutterBottom>
+          Cadastro
+        </Typography>
+
+        {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+
+        <form onSubmit={handleSubmit}>
+          <TextField
+            label="Nome"
+            fullWidth
+            required
+            margin="normal"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+          <TextField
+            label="Email"
+            type="email"
+            fullWidth
+            required
+            margin="normal"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+          <TextField
+            label="Senha"
+            type="password"
+            fullWidth
+            required
+            margin="normal"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+          <Button
+            type="submit"
+            variant="contained"
+            fullWidth
+            size="large"
+            disabled={loading}
+            sx={{ mt: 2 }}
+          >
+            {loading ? 'Cadastrando...' : 'Cadastrar'}
+          </Button>
+        </form>
+
+        <Typography align="center" sx={{ mt: 2 }}>
+          Ja tem conta?{' '}
+          <MuiLink component={Link} to="/login">
+            Faca login
+          </MuiLink>
+        </Typography>
+      </Paper>
+    </Box>
+  );
+}
+```
+
+### 5.11 Paginas CRUD (Categories, Products, Operations)
+
+Cada modulo CRUD segue o mesmo padrao com 2 paginas:
+
+1. **Lista** (`XxxList.tsx`) — DataGrid server-side + filtros + acoes
+2. **Formulario** (`XxxForm.tsx`) — criacao E edicao no mesmo componente
+
+Abaixo, o modulo de **Categories** eh implementado por completo como modelo. Os modulos de **Products** e **Operations** seguem o mesmo padrao (com campos diferentes).
+
+#### CategoriesList
+
+Crie `src/pages/Categories/CategoriesList.tsx`:
+
+```typescript
+import { useState } from 'react';
+import {
+  Box, Typography, Button, TextField, IconButton, Stack,
+  Dialog, DialogTitle, DialogContent, DialogActions,
+} from '@mui/material';
+import { DataGrid, type GridColDef } from '@mui/x-data-grid';
+import { Add, Edit, Delete, FilterAltOff } from '@mui/icons-material';
+import { useNavigate } from 'react-router-dom';
+import { useServerDataGrid } from '../../hooks/useServerDataGrid';
+import { categoriesApi } from '../../api/category.api';
+import type { Category, CategoryFilter } from '../../types/category.types';
+
+/**
+ * CategoriesList — pagina de listagem de categorias com DataGrid server-side.
+ *
+ * FUNCIONALIDADES:
+ * 1. Paginacao server-side (backend retorna apenas os registros da pagina atual)
+ * 2. Ordenacao server-side (clicar na coluna envia sortBy + sortOrder a API)
+ * 3. Filtros por nome e status (enviados como query params)
+ * 4. Botao "Nova Categoria" que navega para o formulario de criacao
+ * 5. Botoes de acao por linha: Editar (navega para form) e Excluir (dialog de confirmacao)
+ *
+ * O hook useServerDataGrid gerencia TODA a logica de comunicacao com a API.
+ * O componente so precisa definir as colunas e os filtros.
+ */
+export default function CategoriesList() {
+  const navigate = useNavigate();
+  /** Id do item sendo excluido (usado para controlar o dialog de confirmacao) */
+  const [deleteId, setDeleteId] = useState<string | null>(null);
+
+  /**
+   * Hook que gerencia paginacao, ordenacao e filtros.
+   * Retorna: rows, rowCount, loading, paginationModel, sortModel, filters, etc.
+   */
+  const {
+    rows, rowCount, loading,
+    paginationModel, setPaginationModel,
+    sortModel, setSortModel,
+    filters, setFilters, resetFilters,
+    refetch,
+  } = useServerDataGrid<CategoryFilter>({
+    fetchFn: categoriesApi.getAll,   // Funcao da API que busca categorias paginadas
+    initialFilters: { name: '', isActive: '' },
+  });
+
+  /**
+   * Definicao das colunas do DataGrid.
+   * - field: nome da propriedade no objeto retornado pela API
+   * - headerName: titulo exibido no cabecalho da coluna
+   * - flex: proporcao do espaco ocupado (similar a flexGrow no CSS)
+   * - sortable: permite clicar no cabecalho para ordenar
+   * - renderCell: funcao para renderizar conteudo customizado na celula
+   */
+  const columns: GridColDef[] = [
+    { field: 'name', headerName: 'Nome', flex: 1 },
+    { field: 'description', headerName: 'Descricao', flex: 2 },
+    {
+      field: 'isActive', headerName: 'Status', width: 100,
+      renderCell: ({ value }) => value ? 'Ativo' : 'Inativo',
+    },
+    {
+      field: 'createdAt', headerName: 'Criado em', width: 180,
+      renderCell: ({ value }) => new Date(value).toLocaleDateString('pt-BR'),
+    },
+    {
+      field: 'actions', headerName: 'Acoes', width: 120, sortable: false,
+      renderCell: ({ row }) => (
+        <Stack direction="row" spacing={1}>
+          <IconButton size="small" onClick={() => navigate(`/categories/${row.id}/edit`)}>
+            <Edit fontSize="small" />
+          </IconButton>
+          <IconButton size="small" color="error" onClick={() => setDeleteId(row.id)}>
+            <Delete fontSize="small" />
+          </IconButton>
+        </Stack>
+      ),
+    },
+  ];
+
+  /** Executa a exclusao chamando DELETE /api/categories/:id */
+  const handleDelete = async () => {
+    if (!deleteId) return;
+    await categoriesApi.delete(deleteId);
+    setDeleteId(null);   // Fecha o dialog
+    refetch();           // Recarrega a lista apos exclusao
+  };
+
+  return (
+    <Box>
+      {/* Cabecalho: titulo + botao de criar */}
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 2 }}>
+        <Typography variant="h5">Categorias</Typography>
+        <Button variant="contained" startIcon={<Add />} onClick={() => navigate('/categories/new')}>
+          Nova Categoria
+        </Button>
+      </Box>
+
+      {/* Area de filtros */}
+      <Stack direction="row" spacing={2} sx={{ mb: 2 }}>
+        <TextField
+          label="Nome" size="small"
+          value={filters.name}
+          onChange={(e) => setFilters({ ...filters, name: e.target.value })}
+        />
+        <TextField
+          label="Status" size="small" select
+          SelectProps={{ native: true }}
+          value={filters.isActive}
+          onChange={(e) => setFilters({ ...filters, isActive: e.target.value })}
+        >
+          <option value="">Todos</option>
+          <option value="true">Ativo</option>
+          <option value="false">Inativo</option>
+        </TextField>
+        <IconButton onClick={resetFilters} title="Limpar filtros">
+          <FilterAltOff />
+        </IconButton>
+      </Stack>
+
+      {/* DataGrid com paginacao e ordenacao server-side */}
+      <DataGrid
+        rows={rows}
+        columns={columns}
+        rowCount={rowCount}
+        loading={loading}
+        pageSizeOptions={[5, 10, 25]}
+        paginationModel={paginationModel}
+        onPaginationModelChange={setPaginationModel}
+        sortModel={sortModel}
+        onSortModelChange={setSortModel}
+        paginationMode="server"        // IMPORTANTE: diz ao DataGrid que paginacao eh server-side
+        sortingMode="server"           // IMPORTANTE: diz ao DataGrid que ordenacao eh server-side
+        disableRowSelectionOnClick
+      />
+
+      {/* Dialog de confirmacao de exclusao */}
+      <Dialog open={!!deleteId} onClose={() => setDeleteId(null)}>
+        <DialogTitle>Confirmar exclusao</DialogTitle>
+        <DialogContent>Tem certeza que deseja excluir esta categoria?</DialogContent>
+        <DialogActions>
+          <Button onClick={() => setDeleteId(null)}>Cancelar</Button>
+          <Button onClick={handleDelete} color="error" variant="contained">Excluir</Button>
+        </DialogActions>
+      </Dialog>
+    </Box>
+  );
+}
+```
+
+#### CategoryForm
+
+Crie `src/pages/Categories/CategoryForm.tsx`:
+
+```typescript
+import { useState, useEffect } from 'react';
+import {
+  Box, Paper, TextField, Button, Typography, Switch, FormControlLabel, Alert,
+} from '@mui/material';
+import { useNavigate, useParams } from 'react-router-dom';
+import { categoriesApi } from '../../api/category.api';
+
+/**
+ * CategoryForm — formulario de criacao E edicao de categorias.
+ *
+ * COMO SABER SE EH CRIACAO OU EDICAO?
+ * - Se a URL tem :id (ex: /categories/abc-123/edit) -> EDICAO
+ * - Se nao tem id (ex: /categories/new) -> CRIACAO
+ *
+ * O hook useParams() do React Router extrai parametros da URL.
+ *
+ * FLUXO DE EDICAO:
+ * 1. Componente monta -> useEffect detecta id na URL
+ * 2. Chama GET /api/categories/:id para buscar dados existentes
+ * 3. Preenche o formulario com os dados retornados
+ * 4. Ao salvar, chama PATCH /api/categories/:id com os dados alterados
+ *
+ * FLUXO DE CRIACAO:
+ * 1. Componente monta -> sem id na URL, formulario fica vazio
+ * 2. Ao salvar, chama POST /api/categories com os dados preenchidos
+ */
+export default function CategoryForm() {
+  const navigate = useNavigate();
+  const { id } = useParams<{ id: string }>();   // Extrai :id da URL (undefined se criacao)
+  const isEdit = Boolean(id);                    // true = edicao, false = criacao
+
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [isActive, setIsActive] = useState(true);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  /**
+   * Efeito de carregamento — se estamos editando, busca os dados existentes.
+   * Roda quando o componente monta OU quando o id muda.
+   */
+  useEffect(() => {
+    if (id) {
+      categoriesApi.getById(id).then((category) => {
+        setName(category.name);
+        setDescription(category.description || '');
+        setIsActive(category.isActive);
+      });
+    }
+  }, [id]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+
+    try {
+      if (isEdit) {
+        // EDICAO: PATCH /api/categories/:id
+        await categoriesApi.update(id!, { name, description, isActive });
+      } else {
+        // CRIACAO: POST /api/categories
+        await categoriesApi.create({ name, description, isActive });
+      }
+      navigate('/categories');   // Volta para lista apos salvar
+    } catch (err: any) {
+      setError(err.response?.data?.message || 'Erro ao salvar');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Box maxWidth={600}>
+      <Typography variant="h5" gutterBottom>
+        {isEdit ? 'Editar Categoria' : 'Nova Categoria'}
+      </Typography>
+
+      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+
+      <Paper sx={{ p: 3 }}>
+        <form onSubmit={handleSubmit}>
+          <TextField
+            label="Nome"
+            fullWidth required
+            margin="normal"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+          <TextField
+            label="Descricao"
+            fullWidth multiline rows={3}
+            margin="normal"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+          <FormControlLabel
+            control={<Switch checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />}
+            label="Ativo"
+            sx={{ mt: 1 }}
+          />
+
+          <Box sx={{ mt: 3, display: 'flex', gap: 2 }}>
+            <Button type="submit" variant="contained" disabled={loading}>
+              {loading ? 'Salvando...' : 'Salvar'}
+            </Button>
+            <Button variant="outlined" onClick={() => navigate('/categories')}>
+              Cancelar
+            </Button>
+          </Box>
+        </form>
+      </Paper>
+    </Box>
+  );
+}
+```
+
+#### ProductsList e ProductForm
+
+Crie `src/pages/Products/ProductsList.tsx` e `src/pages/Products/ProductForm.tsx` seguindo o mesmo padrao de Categories, com estas diferencas:
+
+**ProductsList** — filtros adicionais:
+```typescript
+// Filtros especificos de produtos:
+const initialFilters = {
+  name: '', categoryId: '', isActive: '', priceMin: '', priceMax: '',
+};
+
+// Colunas adicionais:
+{ field: 'price', headerName: 'Preco', width: 120,
+  renderCell: ({ value }) => `R$ ${Number(value).toFixed(2)}`,
+},
+{ field: 'category', headerName: 'Categoria', flex: 1,
+  renderCell: ({ row }) => row.category?.name || '-',   // Acessa o objeto category populado
+},
+```
+
+**ProductForm** — campos adicionais:
+```typescript
+// Campo de preco (input numerico):
+<TextField label="Preco" type="number" required
+  inputProps={{ step: '0.01', min: '0' }}
+  value={price} onChange={(e) => setPrice(e.target.value)}
+/>
+
+// Select de categoria (carrega opcoes da API):
+const [categories, setCategories] = useState([]);
+useEffect(() => {
+  categoriesApi.getAll({ limit: 100 }).then((res) => setCategories(res.data));
+}, []);
+
+<TextField label="Categoria" select required
+  value={categoryId} onChange={(e) => setCategoryId(e.target.value)}
+>
+  {categories.map((cat) => (
+    <MenuItem key={cat.id} value={cat.id}>{cat.name}</MenuItem>
+  ))}
+</TextField>
+```
+
+#### OperationsList e OperationsForm
+
+Crie `src/pages/Operations/OperationsList.tsx` e `src/pages/Operations/OperationsForm.tsx` seguindo o padrao de Categories, com estas diferencas:
+
+- Campo `status` (boolean) ao inves de `isActive`
+- Sem campo `description`
+- Filtro por `status` ao inves de `isActive`
+
+### 5.12 Paginas ACL (Users, Roles, Permissions)
+
+As paginas de ACL seguem o padrao de lista + formulario, com funcionalidades especificas para gerenciamento de acesso.
+
+#### UsersList
+
+Crie `src/pages/Users/UsersList.tsx`:
+
+```typescript
+import { useState } from 'react';
+import {
+  Box, Typography, Button, TextField, IconButton, Stack, Chip,
+  Dialog, DialogTitle, DialogContent, DialogActions,
+} from '@mui/material';
+import { DataGrid, type GridColDef } from '@mui/x-data-grid';
+import { Add, Edit, Delete, FilterAltOff } from '@mui/icons-material';
+import { useNavigate } from 'react-router-dom';
+import { useServerDataGrid } from '../../hooks/useServerDataGrid';
+import { usersApi } from '../../api/users.api';
+import type { UserFilter } from '../../types/user.types';
+
+/**
+ * UsersList — listagem de usuarios (admin only).
+ *
+ * DIFERENCIAIS em relacao as listas CRUD:
+ * 1. Coluna "Roles" que renderiza chips coloridos (ex: [admin] [manager])
+ * 2. Coluna "Status" com cores (verde = ativo, vermelho = inativo)
+ * 3. Filtros avancados: nome, email, role, status, data de criacao
+ * 4. Soft delete: ao excluir, marca isActive=false (nao remove do banco)
+ */
+export default function UsersList() {
+  const navigate = useNavigate();
+  const [deleteId, setDeleteId] = useState<string | null>(null);
+
+  const {
+    rows, rowCount, loading,
+    paginationModel, setPaginationModel,
+    sortModel, setSortModel,
+    filters, setFilters, resetFilters,
+    refetch,
+  } = useServerDataGrid<UserFilter>({
+    fetchFn: usersApi.getAll,
+    initialFilters: { name: '', email: '', role: '', isActive: '' },
+  });
+
+  const columns: GridColDef[] = [
+    { field: 'name', headerName: 'Nome', flex: 1 },
+    { field: 'email', headerName: 'Email', flex: 1 },
+    {
+      field: 'roles', headerName: 'Roles', flex: 1, sortable: false,
+      /** Renderiza cada role como um Chip colorido (tag visual) */
+      renderCell: ({ value }) => (
+        <Stack direction="row" spacing={0.5}>
+          {value?.map((role: any) => (
+            <Chip key={role.id} label={role.name} size="small" color="primary" variant="outlined" />
+          ))}
+        </Stack>
+      ),
+    },
+    {
+      field: 'isActive', headerName: 'Status', width: 100,
+      renderCell: ({ value }) => (
+        <Chip
+          label={value ? 'Ativo' : 'Inativo'}
+          color={value ? 'success' : 'error'}
+          size="small"
+        />
+      ),
+    },
+    {
+      field: 'createdAt', headerName: 'Criado em', width: 150,
+      renderCell: ({ value }) => new Date(value).toLocaleDateString('pt-BR'),
+    },
+    {
+      field: 'actions', headerName: 'Acoes', width: 120, sortable: false,
+      renderCell: ({ row }) => (
+        <Stack direction="row" spacing={1}>
+          <IconButton size="small" onClick={() => navigate(`/users/${row.id}/edit`)}>
+            <Edit fontSize="small" />
+          </IconButton>
+          <IconButton size="small" color="error" onClick={() => setDeleteId(row.id)}>
+            <Delete fontSize="small" />
+          </IconButton>
+        </Stack>
+      ),
+    },
+  ];
+
+  const handleDelete = async () => {
+    if (!deleteId) return;
+    await usersApi.delete(deleteId);   // Soft delete — marca isActive=false
+    setDeleteId(null);
+    refetch();
+  };
+
+  return (
+    <Box>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 2 }}>
+        <Typography variant="h5">Usuarios</Typography>
+        <Button variant="contained" startIcon={<Add />} onClick={() => navigate('/users/new')}>
+          Novo Usuario
+        </Button>
+      </Box>
+
+      <Stack direction="row" spacing={2} sx={{ mb: 2 }} flexWrap="wrap">
+        <TextField label="Nome" size="small" value={filters.name}
+          onChange={(e) => setFilters({ ...filters, name: e.target.value })} />
+        <TextField label="Email" size="small" value={filters.email}
+          onChange={(e) => setFilters({ ...filters, email: e.target.value })} />
+        <TextField label="Status" size="small" select SelectProps={{ native: true }}
+          value={filters.isActive}
+          onChange={(e) => setFilters({ ...filters, isActive: e.target.value })}>
+          <option value="">Todos</option>
+          <option value="true">Ativo</option>
+          <option value="false">Inativo</option>
+        </TextField>
+        <IconButton onClick={resetFilters}><FilterAltOff /></IconButton>
+      </Stack>
+
+      <DataGrid
+        rows={rows} columns={columns} rowCount={rowCount} loading={loading}
+        pageSizeOptions={[5, 10, 25]}
+        paginationModel={paginationModel} onPaginationModelChange={setPaginationModel}
+        sortModel={sortModel} onSortModelChange={setSortModel}
+        paginationMode="server" sortingMode="server"
+        disableRowSelectionOnClick
+      />
+
+      <Dialog open={!!deleteId} onClose={() => setDeleteId(null)}>
+        <DialogTitle>Confirmar exclusao</DialogTitle>
+        <DialogContent>O usuario sera desativado (soft delete).</DialogContent>
+        <DialogActions>
+          <Button onClick={() => setDeleteId(null)}>Cancelar</Button>
+          <Button onClick={handleDelete} color="error" variant="contained">Desativar</Button>
+        </DialogActions>
+      </Dialog>
+    </Box>
+  );
+}
+```
+
+#### UserForm
+
+Crie `src/pages/Users/UserForm.tsx`:
+
+```typescript
+import { useState, useEffect } from 'react';
+import {
+  Box, Paper, TextField, Button, Typography, Alert,
+  FormGroup, FormControlLabel, Checkbox, Switch, Divider,
+} from '@mui/material';
+import { useNavigate, useParams } from 'react-router-dom';
+import { usersApi } from '../../api/users.api';
+import { rolesApi } from '../../api/roles.api';
+import type { RoleItem } from '../../types/role.types';
+
+/**
+ * UserForm — formulario de criacao/edicao de usuarios (admin only).
+ *
+ * DIFERENCIAIS em relacao ao CategoryForm:
+ * 1. Campo de senha (apenas na criacao — nao pode editar senha)
+ * 2. Switch de isActive (ativar/desativar usuario)
+ * 3. Checkboxes para selecionar ROLES (carregados dinamicamente da API)
+ *
+ * ASSOCIACAO DE ROLES:
+ * - Carrega todas as roles via GET /api/roles
+ * - Renderiza como checkboxes
+ * - Envia roleIds[] no create/update
+ * - O backend associa via tabela pivot user_roles (ManyToMany)
+ */
+export default function UserForm() {
+  const navigate = useNavigate();
+  const { id } = useParams<{ id: string }>();
+  const isEdit = Boolean(id);
+
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [isActive, setIsActive] = useState(true);
+  const [selectedRoleIds, setSelectedRoleIds] = useState<string[]>([]);
+  const [availableRoles, setAvailableRoles] = useState<RoleItem[]>([]);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  /** Carrega todas as roles disponiveis ao montar o componente */
+  useEffect(() => {
+    rolesApi.getAll({ limit: 100 }).then((res) => setAvailableRoles(res.data));
+  }, []);
+
+  /** Se editando, carrega os dados do usuario */
+  useEffect(() => {
+    if (id) {
+      usersApi.getById(id).then((user) => {
+        setName(user.name);
+        setEmail(user.email);
+        setIsActive(user.isActive);
+        setSelectedRoleIds(user.roles.map((r: any) => r.id));  // IDs dos roles atuais
+      });
+    }
+  }, [id]);
+
+  /** Toggle de checkbox de role */
+  const toggleRole = (roleId: string) => {
+    setSelectedRoleIds((prev) =>
+      prev.includes(roleId)
+        ? prev.filter((id) => id !== roleId)    // Remove se ja estava selecionado
+        : [...prev, roleId]                      // Adiciona se nao estava
+    );
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+
+    try {
+      if (isEdit) {
+        // EDICAO: envia apenas name, isActive e roleIds (nao pode mudar email/senha)
+        await usersApi.update(id!, { name, isActive, roleIds: selectedRoleIds });
+      } else {
+        // CRIACAO: envia todos os campos incluindo email e senha
+        await usersApi.create({ name, email, password, roleIds: selectedRoleIds });
+      }
+      navigate('/users');
+    } catch (err: any) {
+      setError(err.response?.data?.message || 'Erro ao salvar');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Box maxWidth={600}>
+      <Typography variant="h5" gutterBottom>
+        {isEdit ? 'Editar Usuario' : 'Novo Usuario'}
+      </Typography>
+
+      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+
+      <Paper sx={{ p: 3 }}>
+        <form onSubmit={handleSubmit}>
+          <TextField label="Nome" fullWidth required margin="normal"
+            value={name} onChange={(e) => setName(e.target.value)} />
+
+          {/* Email e senha so aparecem na criacao */}
+          {!isEdit && (
+            <>
+              <TextField label="Email" type="email" fullWidth required margin="normal"
+                value={email} onChange={(e) => setEmail(e.target.value)} />
+              <TextField label="Senha" type="password" fullWidth required margin="normal"
+                value={password} onChange={(e) => setPassword(e.target.value)} />
+            </>
+          )}
+
+          <FormControlLabel
+            control={<Switch checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />}
+            label="Ativo" sx={{ mt: 1, display: 'block' }}
+          />
+
+          <Divider sx={{ my: 2 }} />
+          <Typography variant="subtitle1" gutterBottom>Roles</Typography>
+
+          {/* Checkboxes para selecionar roles */}
+          <FormGroup>
+            {availableRoles.map((role) => (
+              <FormControlLabel
+                key={role.id}
+                control={
+                  <Checkbox
+                    checked={selectedRoleIds.includes(role.id)}
+                    onChange={() => toggleRole(role.id)}
+                  />
+                }
+                label={`${role.name} ${role.description ? `— ${role.description}` : ''}`}
+              />
+            ))}
+          </FormGroup>
+
+          <Box sx={{ mt: 3, display: 'flex', gap: 2 }}>
+            <Button type="submit" variant="contained" disabled={loading}>
+              {loading ? 'Salvando...' : 'Salvar'}
+            </Button>
+            <Button variant="outlined" onClick={() => navigate('/users')}>Cancelar</Button>
+          </Box>
+        </form>
+      </Paper>
+    </Box>
+  );
+}
+```
+
+#### RoleForm (com checkboxes de Permissions agrupados por modulo)
+
+Crie `src/pages/Roles/RoleForm.tsx`:
+
+```typescript
+import { useState, useEffect } from 'react';
+import {
+  Box, Paper, TextField, Button, Typography, Alert, Divider,
+  FormGroup, FormControlLabel, Checkbox,
+} from '@mui/material';
+import { useNavigate, useParams } from 'react-router-dom';
+import { rolesApi } from '../../api/roles.api';
+import { permissionsApi } from '../../api/permissions.api';
+import type { Permission } from '../../types/permission.types';
+
+/**
+ * RoleForm — formulario de criacao/edicao de roles (admin only).
+ *
+ * DESTAQUE: Checkboxes de permissions agrupados por modulo.
+ *
+ * As permissions seguem o padrao "modulo.acao" (ex: "users.create").
+ * O formulario agrupa automaticamente por modulo e oferece um checkbox
+ * "Selecionar todos" por grupo.
+ *
+ * Exemplo visual:
+ *   [ ] users (selecionar todos)
+ *       [x] users.create
+ *       [x] users.view
+ *       [ ] users.edit
+ *       [ ] users.delete
+ *
+ *   [ ] categories (selecionar todos)
+ *       [x] categories.create
+ *       ...
+ */
+export default function RoleForm() {
+  const navigate = useNavigate();
+  const { id } = useParams<{ id: string }>();
+  const isEdit = Boolean(id);
+
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [selectedPermIds, setSelectedPermIds] = useState<string[]>([]);
+  const [allPermissions, setAllPermissions] = useState<Permission[]>([]);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  /** Carrega todas as permissions disponiveis */
+  useEffect(() => {
+    permissionsApi.getAll({ limit: 100 }).then((res) => setAllPermissions(res.data));
+  }, []);
+
+  /** Se editando, carrega dados do role */
+  useEffect(() => {
+    if (id) {
+      rolesApi.getById(id).then((role) => {
+        setName(role.name);
+        setDescription(role.description || '');
+        setSelectedPermIds(role.permissions.map((p: any) => p.id));
+      });
+    }
+  }, [id]);
+
+  /**
+   * Agrupa permissions por modulo.
+   * "users.create" -> modulo = "users"
+   * Resultado: { users: [perm1, perm2], categories: [perm3, perm4], ... }
+   */
+  const grouped = allPermissions.reduce<Record<string, Permission[]>>((acc, perm) => {
+    const module = perm.name.split('.')[0];   // Ex: "users" de "users.create"
+    if (!acc[module]) acc[module] = [];
+    acc[module].push(perm);
+    return acc;
+  }, {});
+
+  /** Toggle individual de permission */
+  const togglePerm = (permId: string) => {
+    setSelectedPermIds((prev) =>
+      prev.includes(permId) ? prev.filter((id) => id !== permId) : [...prev, permId]
+    );
+  };
+
+  /** Toggle "selecionar todos" de um modulo */
+  const toggleModule = (modulePerms: Permission[]) => {
+    const moduleIds = modulePerms.map((p) => p.id);
+    const allSelected = moduleIds.every((id) => selectedPermIds.includes(id));
+
+    if (allSelected) {
+      // Desmarca todos do modulo
+      setSelectedPermIds((prev) => prev.filter((id) => !moduleIds.includes(id)));
+    } else {
+      // Marca todos do modulo
+      setSelectedPermIds((prev) => [...new Set([...prev, ...moduleIds])]);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+
+    try {
+      const payload = { name, description, permissionIds: selectedPermIds };
+      if (isEdit) {
+        await rolesApi.update(id!, payload);
+      } else {
+        await rolesApi.create(payload);
+      }
+      navigate('/roles');
+    } catch (err: any) {
+      setError(err.response?.data?.message || 'Erro ao salvar');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Box maxWidth={700}>
+      <Typography variant="h5" gutterBottom>
+        {isEdit ? 'Editar Role' : 'Nova Role'}
+      </Typography>
+
+      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+
+      <Paper sx={{ p: 3 }}>
+        <form onSubmit={handleSubmit}>
+          <TextField label="Nome" fullWidth required margin="normal"
+            value={name} onChange={(e) => setName(e.target.value)} />
+          <TextField label="Descricao" fullWidth margin="normal"
+            value={description} onChange={(e) => setDescription(e.target.value)} />
+
+          <Divider sx={{ my: 2 }} />
+          <Typography variant="subtitle1" gutterBottom>Permissions</Typography>
+
+          {/* Permissions agrupadas por modulo */}
+          {Object.entries(grouped).map(([moduleName, perms]) => {
+            const moduleIds = perms.map((p) => p.id);
+            const allChecked = moduleIds.every((id) => selectedPermIds.includes(id));
+            const someChecked = moduleIds.some((id) => selectedPermIds.includes(id));
+
+            return (
+              <Box key={moduleName} sx={{ mb: 2 }}>
+                {/* Checkbox "selecionar todos" do modulo */}
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      checked={allChecked}
+                      indeterminate={someChecked && !allChecked}  // Estado intermediario
+                      onChange={() => toggleModule(perms)}
+                    />
+                  }
+                  label={<Typography fontWeight="bold">{moduleName}</Typography>}
+                />
+                {/* Checkboxes individuais das permissions */}
+                <FormGroup sx={{ pl: 4 }}>
+                  {perms.map((perm) => (
+                    <FormControlLabel
+                      key={perm.id}
+                      control={
+                        <Checkbox
+                          checked={selectedPermIds.includes(perm.id)}
+                          onChange={() => togglePerm(perm.id)}
+                        />
+                      }
+                      label={`${perm.name} ${perm.description ? `— ${perm.description}` : ''}`}
+                    />
+                  ))}
+                </FormGroup>
+              </Box>
+            );
+          })}
+
+          <Box sx={{ mt: 3, display: 'flex', gap: 2 }}>
+            <Button type="submit" variant="contained" disabled={loading}>
+              {loading ? 'Salvando...' : 'Salvar'}
+            </Button>
+            <Button variant="outlined" onClick={() => navigate('/roles')}>Cancelar</Button>
+          </Box>
+        </form>
+      </Paper>
+    </Box>
+  );
+}
+```
+
+#### RolesList
+
+Crie `src/pages/Roles/RolesList.tsx` — segue o padrao de CategoriesList, com coluna especial para permissions:
+
+```typescript
+// Coluna que renderiza permissions como chips agrupados:
+{
+  field: 'permissions', headerName: 'Permissions', flex: 2, sortable: false,
+  renderCell: ({ value }) => (
+    <Stack direction="row" spacing={0.5} flexWrap="wrap">
+      {value?.slice(0, 5).map((p: any) => (
+        <Chip key={p.id} label={p.name} size="small" variant="outlined" />
+      ))}
+      {value?.length > 5 && <Chip label={`+${value.length - 5}`} size="small" />}
+    </Stack>
+  ),
+},
+```
+
+#### PermissionsList e PermissionForm
+
+Crie `src/pages/Permissions/PermissionsList.tsx` e `src/pages/Permissions/PermissionForm.tsx`:
+
+- **PermissionsList**: DataGrid simples com colunas `name` e `description`, filtro por `name`
+- **PermissionForm**: Apenas 2 campos — `name` (ex: `categories.create`) e `description` (ex: "Permite criar categorias")
+
+O padrao eh identico ao CategoryForm, so que sem `isActive` e com campos diferentes:
+
+```typescript
+// PermissionForm — campos:
+<TextField label="Nome" fullWidth required margin="normal"
+  placeholder="modulo.acao (ex: categories.create)"
+  value={name} onChange={(e) => setName(e.target.value)}
+  helperText="Convencao: modulo.acao — ex: users.create, products.delete"
+/>
+<TextField label="Descricao" fullWidth margin="normal"
+  value={description} onChange={(e) => setDescription(e.target.value)}
+  helperText="Descricao legivel — ex: Permite criar categorias"
+/>
+```
+
+### 5.13 Rotas da aplicacao (App.tsx)
 
 Crie `src/App.tsx`:
 
