@@ -4216,56 +4216,502 @@ export default function CategoryForm() {
 }
 ```
 
-#### ProductsList e ProductForm
+#### ProductsList
 
-Crie `src/pages/Products/ProductsList.tsx` e `src/pages/Products/ProductForm.tsx` seguindo o mesmo padrao de Categories, com estas diferencas:
+Crie `src/pages/Products/ProductsList.tsx`:
 
-**ProductsList** — filtros adicionais:
 ```typescript
-// Filtros especificos de produtos:
-const initialFilters = {
-  name: '', categoryId: '', isActive: '', priceMin: '', priceMax: '',
-};
+import { useState } from 'react';
+import {
+  Box, Typography, Button, TextField, IconButton, Stack,
+  Dialog, DialogTitle, DialogContent, DialogActions,
+} from '@mui/material';
+import { DataGrid, type GridColDef } from '@mui/x-data-grid';
+import { Add, Edit, Delete, FilterAltOff } from '@mui/icons-material';
+import { useNavigate } from 'react-router-dom';
+import { useServerDataGrid } from '../../hooks/useServerDataGrid';
+import { productsApi } from '../../api/product.api';
+import type { ProductFilter } from '../../types/product.types';
 
-// Colunas adicionais:
-{ field: 'price', headerName: 'Preco', width: 120,
-  renderCell: ({ value }) => `R$ ${Number(value).toFixed(2)}`,
-},
-{ field: 'category', headerName: 'Categoria', flex: 1,
-  renderCell: ({ row }) => row.category?.name || '-',   // Acessa o objeto category populado
-},
+/**
+ * ProductsList — listagem de produtos com DataGrid server-side.
+ *
+ * DIFERENCAS em relacao ao CategoriesList:
+ * 1. Mais filtros: categoryId, priceMin, priceMax (alem de name e isActive)
+ * 2. Colunas especificas: price (formatado R$), category (nome via relacao)
+ * 3. A coluna "category" acessa row.category?.name porque o backend
+ *    retorna o objeto Category populado via JOIN (eager relation)
+ */
+export default function ProductsList() {
+  const navigate = useNavigate();
+  const [deleteId, setDeleteId] = useState<string | null>(null);
+
+  const {
+    rows, rowCount, loading,
+    paginationModel, setPaginationModel,
+    sortModel, setSortModel,
+    filters, setFilters, resetFilters,
+    refetch,
+  } = useServerDataGrid<ProductFilter>({
+    fetchFn: productsApi.getAll,
+    /**
+     * Filtros iniciais — todos vazios.
+     * Diferente de Categories, Products tem filtros extras:
+     * - categoryId: filtra por categoria (UUID)
+     * - priceMin/priceMax: faixa de preco
+     */
+    initialFilters: { name: '', categoryId: '', isActive: '', priceMin: '', priceMax: '' },
+  });
+
+  const columns: GridColDef[] = [
+    { field: 'name', headerName: 'Nome', flex: 1 },
+    {
+      /** Coluna de preco — formata como moeda brasileira (R$ 0,00) */
+      field: 'price', headerName: 'Preco', width: 120,
+      renderCell: ({ value }) => `R$ ${Number(value).toFixed(2)}`,
+    },
+    {
+      /**
+       * Coluna de categoria — acessa o objeto populado.
+       * O backend retorna: { ..., category: { id, name, ... } }
+       * Aqui acessamos row.category?.name para exibir o nome.
+       * O ?. protege contra null (caso a categoria tenha sido removida).
+       */
+      field: 'category', headerName: 'Categoria', flex: 1,
+      renderCell: ({ row }) => row.category?.name || '-',
+    },
+    {
+      field: 'isActive', headerName: 'Status', width: 100,
+      renderCell: ({ value }) => value ? 'Ativo' : 'Inativo',
+    },
+    {
+      field: 'actions', headerName: 'Acoes', width: 120, sortable: false,
+      renderCell: ({ row }) => (
+        <Stack direction="row" spacing={1}>
+          <IconButton size="small" onClick={() => navigate(`/products/${row.id}/edit`)}>
+            <Edit fontSize="small" />
+          </IconButton>
+          <IconButton size="small" color="error" onClick={() => setDeleteId(row.id)}>
+            <Delete fontSize="small" />
+          </IconButton>
+        </Stack>
+      ),
+    },
+  ];
+
+  const handleDelete = async () => {
+    if (!deleteId) return;
+    await productsApi.delete(deleteId);
+    setDeleteId(null);
+    refetch();
+  };
+
+  return (
+    <Box>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 2 }}>
+        <Typography variant="h5">Produtos</Typography>
+        <Button variant="contained" startIcon={<Add />} onClick={() => navigate('/products/new')}>
+          Novo Produto
+        </Button>
+      </Box>
+
+      {/* Filtros — mais campos que Categories */}
+      <Stack direction="row" spacing={2} sx={{ mb: 2 }}>
+        <TextField label="Nome" size="small" value={filters.name}
+          onChange={(e) => setFilters({ ...filters, name: e.target.value })} />
+        <TextField label="Status" size="small" select SelectProps={{ native: true }}
+          value={filters.isActive}
+          onChange={(e) => setFilters({ ...filters, isActive: e.target.value })}>
+          <option value="">Todos</option>
+          <option value="true">Ativo</option>
+          <option value="false">Inativo</option>
+        </TextField>
+        <IconButton onClick={resetFilters} title="Limpar filtros">
+          <FilterAltOff />
+        </IconButton>
+      </Stack>
+
+      <DataGrid
+        rows={rows} columns={columns} rowCount={rowCount} loading={loading}
+        pageSizeOptions={[5, 10, 25]}
+        paginationModel={paginationModel} onPaginationModelChange={setPaginationModel}
+        sortModel={sortModel} onSortModelChange={setSortModel}
+        paginationMode="server" sortingMode="server"
+        disableRowSelectionOnClick
+      />
+
+      <Dialog open={!!deleteId} onClose={() => setDeleteId(null)}>
+        <DialogTitle>Confirmar exclusao</DialogTitle>
+        <DialogContent>Tem certeza que deseja excluir esse produto?</DialogContent>
+        <DialogActions>
+          <Button onClick={() => setDeleteId(null)}>Cancelar</Button>
+          <Button onClick={handleDelete} color="error" variant="contained">Excluir</Button>
+        </DialogActions>
+      </Dialog>
+    </Box>
+  );
+}
 ```
 
-**ProductForm** — campos adicionais:
+#### ProductForm
+
+Crie `src/pages/Products/ProductForm.tsx`:
+
 ```typescript
-// Campo de preco (input numerico):
-<TextField label="Preco" type="number" required
-  inputProps={{ step: '0.01', min: '0' }}
-  value={price} onChange={(e) => setPrice(e.target.value)}
-/>
+import { useState, useEffect } from 'react';
+import {
+  Box, Paper, TextField, Button, Typography, Switch, FormControlLabel, Alert, MenuItem,
+} from '@mui/material';
+import { useNavigate, useParams } from 'react-router-dom';
+import { productsApi } from '../../api/product.api';
+import { categoriesApi } from '../../api/category.api';
+import type { Category } from '../../types/category.types';
 
-// Select de categoria (carrega opcoes da API):
-const [categories, setCategories] = useState([]);
-useEffect(() => {
-  categoriesApi.getAll({ limit: 100 }).then((res) => setCategories(res.data));
-}, []);
+/**
+ * ProductForm — formulario de criacao/edicao de produtos.
+ *
+ * DIFERENCAS em relacao ao CategoryForm:
+ * 1. Campo "Preco" — input numerico com step 0.01 (decimal) e min 0
+ * 2. Select "Categoria" — carregado dinamicamente da API (GET /api/categories)
+ *    O usuario seleciona uma categoria pelo nome e o form envia o categoryId (UUID)
+ * 3. Campo "Descricao" — opcional, como em Categories
+ * 4. Switch "Ativo" — igual ao de Categories
+ *
+ * FLUXO DO SELECT DE CATEGORIA:
+ * 1. useEffect carrega todas as categorias ao montar (limit: 100)
+ * 2. Renderiza como <MenuItem> dentro de um TextField select
+ * 3. O value de cada MenuItem eh o category.id (UUID)
+ * 4. Ao salvar, envia categoryId no payload
+ */
+export default function ProductForm() {
+  const navigate = useNavigate();
+  const { id } = useParams<{ id: string }>();
+  const isEdit = Boolean(id);
 
-<TextField label="Categoria" select required
-  value={categoryId} onChange={(e) => setCategoryId(e.target.value)}
->
-  {categories.map((cat) => (
-    <MenuItem key={cat.id} value={cat.id}>{cat.name}</MenuItem>
-  ))}
-</TextField>
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [price, setPrice] = useState('');              // String para facilitar input
+  const [categoryId, setCategoryId] = useState('');    // UUID da categoria selecionada
+  const [isActive, setIsActive] = useState(true);
+  const [categories, setCategories] = useState<Category[]>([]);  // Opcoes do select
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  /**
+   * Carrega todas as categorias para popular o select.
+   * limit: 100 garante que todas aparecem (ajuste se tiver mais que 100).
+   */
+  useEffect(() => {
+    categoriesApi.getAll({ limit: 100 }).then((res) => setCategories(res.data));
+  }, []);
+
+  /** Se editando, carrega os dados do produto existente */
+  useEffect(() => {
+    if (id) {
+      productsApi.getById(id).then((product) => {
+        setName(product.name);
+        setDescription(product.description || '');
+        setPrice(String(product.price));     // Converte number para string para o input
+        setCategoryId(product.categoryId);
+        setIsActive(product.isActive);
+      });
+    }
+  }, [id]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+
+    try {
+      const payload = {
+        name,
+        description,
+        price: Number(price),    // Converte string de volta para number antes de enviar
+        categoryId,
+        isActive,
+      };
+
+      if (isEdit) {
+        await productsApi.update(id!, payload);
+      } else {
+        await productsApi.create(payload);
+      }
+      navigate('/products');
+    } catch (err: any) {
+      setError(err.response?.data?.message || 'Erro ao salvar');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Box maxWidth={600}>
+      <Typography variant="h5" gutterBottom>
+        {isEdit ? 'Editar Produto' : 'Novo Produto'}
+      </Typography>
+
+      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+
+      <Paper sx={{ p: 3 }}>
+        <form onSubmit={handleSubmit}>
+          <TextField label="Nome" fullWidth required margin="normal"
+            value={name} onChange={(e) => setName(e.target.value)} />
+
+          <TextField label="Descricao" fullWidth multiline rows={3} margin="normal"
+            value={description} onChange={(e) => setDescription(e.target.value)} />
+
+          {/**
+           * Campo de preco — type="number" com:
+           * - step="0.01" permite centavos (ex: 29.99)
+           * - min="0" impede valores negativos
+           * - inputProps passa atributos diretamente para o <input> HTML
+           */}
+          <TextField label="Preco" type="number" fullWidth required margin="normal"
+            inputProps={{ step: '0.01', min: '0' }}
+            value={price} onChange={(e) => setPrice(e.target.value)} />
+
+          {/**
+           * Select de categoria — carrega opcoes da API.
+           * Cada MenuItem tem:
+           * - key: id da categoria (para o React identificar cada item)
+           * - value: id da categoria (UUID enviado ao backend como categoryId)
+           * - children: nome da categoria (texto exibido ao usuario)
+           */}
+          <TextField label="Categoria" select fullWidth required margin="normal"
+            value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
+            {categories.map((cat) => (
+              <MenuItem key={cat.id} value={cat.id}>{cat.name}</MenuItem>
+            ))}
+          </TextField>
+
+          <FormControlLabel
+            control={<Switch checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />}
+            label="Ativo" sx={{ mt: 1 }}
+          />
+
+          <Box sx={{ mt: 3, display: 'flex', gap: 2 }}>
+            <Button type="submit" variant="contained" disabled={loading}>
+              {loading ? 'Salvando...' : 'Salvar'}
+            </Button>
+            <Button variant="outlined" onClick={() => navigate('/products')}>Cancelar</Button>
+          </Box>
+        </form>
+      </Paper>
+    </Box>
+  );
+}
 ```
 
-#### OperationsList e OperationsForm
+#### OperationsList
 
-Crie `src/pages/Operations/OperationsList.tsx` e `src/pages/Operations/OperationsForm.tsx` seguindo o padrao de Categories, com estas diferencas:
+Crie `src/pages/Operations/OperationsList.tsx`:
 
-- Campo `status` (boolean) ao inves de `isActive`
-- Sem campo `description`
-- Filtro por `status` ao inves de `isActive`
+```typescript
+import { useState } from 'react';
+import {
+  Box, Typography, Button, TextField, IconButton, Stack,
+  Dialog, DialogTitle, DialogContent, DialogActions,
+} from '@mui/material';
+import { DataGrid, type GridColDef } from '@mui/x-data-grid';
+import { Add, Edit, Delete, FilterAltOff } from '@mui/icons-material';
+import { useNavigate } from 'react-router-dom';
+import { useServerDataGrid } from '../../hooks/useServerDataGrid';
+import { operationsApi } from '../../api/operation.api';
+import type { OperationFilter } from '../../types/operation.types';
+
+/**
+ * OperationsList — listagem de operacoes com DataGrid server-side.
+ *
+ * DIFERENCAS em relacao ao CategoriesList:
+ * 1. Usa campo "status" (boolean) ao inves de "isActive"
+ * 2. Nao tem coluna "description" (operacoes nao tem descricao)
+ * 3. Filtro por "status" ao inves de "isActive"
+ */
+export default function OperationsList() {
+  const navigate = useNavigate();
+  const [deleteId, setDeleteId] = useState<string | null>(null);
+
+  const {
+    rows, rowCount, loading,
+    paginationModel, setPaginationModel,
+    sortModel, setSortModel,
+    filters, setFilters, resetFilters,
+    refetch,
+  } = useServerDataGrid<OperationFilter>({
+    fetchFn: operationsApi.getAll,
+    initialFilters: { name: '', status: '' },
+  });
+
+  const columns: GridColDef[] = [
+    { field: 'name', headerName: 'Nome', flex: 1 },
+    {
+      /** "status" ao inves de "isActive" — especifico de Operations */
+      field: 'status', headerName: 'Status', width: 100,
+      renderCell: ({ value }) => value ? 'Ativo' : 'Inativo',
+    },
+    {
+      field: 'createdAt', headerName: 'Criado em', width: 180,
+      renderCell: ({ value }) => new Date(value).toLocaleDateString('pt-BR'),
+    },
+    {
+      field: 'actions', headerName: 'Acoes', width: 120, sortable: false,
+      renderCell: ({ row }) => (
+        <Stack direction="row" spacing={1}>
+          <IconButton size="small" onClick={() => navigate(`/operations/${row.id}/edit`)}>
+            <Edit fontSize="small" />
+          </IconButton>
+          <IconButton size="small" color="error" onClick={() => setDeleteId(row.id)}>
+            <Delete fontSize="small" />
+          </IconButton>
+        </Stack>
+      ),
+    },
+  ];
+
+  const handleDelete = async () => {
+    if (!deleteId) return;
+    await operationsApi.delete(deleteId);
+    setDeleteId(null);
+    refetch();
+  };
+
+  return (
+    <Box>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 2 }}>
+        <Typography variant="h5">Operacoes</Typography>
+        <Button variant="contained" startIcon={<Add />} onClick={() => navigate('/operations/new')}>
+          Nova Operacao
+        </Button>
+      </Box>
+
+      <Stack direction="row" spacing={2} sx={{ mb: 2 }}>
+        <TextField label="Nome" size="small" value={filters.name}
+          onChange={(e) => setFilters({ ...filters, name: e.target.value })} />
+        {/** Filtro por "status" (nao "isActive") */}
+        <TextField label="Status" size="small" select SelectProps={{ native: true }}
+          value={filters.status}
+          onChange={(e) => setFilters({ ...filters, status: e.target.value })}>
+          <option value="">Todos</option>
+          <option value="true">Ativo</option>
+          <option value="false">Inativo</option>
+        </TextField>
+        <IconButton onClick={resetFilters} title="Limpar filtros">
+          <FilterAltOff />
+        </IconButton>
+      </Stack>
+
+      <DataGrid
+        rows={rows} columns={columns} rowCount={rowCount} loading={loading}
+        pageSizeOptions={[5, 10, 25]}
+        paginationModel={paginationModel} onPaginationModelChange={setPaginationModel}
+        sortModel={sortModel} onSortModelChange={setSortModel}
+        paginationMode="server" sortingMode="server"
+        disableRowSelectionOnClick
+      />
+
+      <Dialog open={!!deleteId} onClose={() => setDeleteId(null)}>
+        <DialogTitle>Confirmar exclusao</DialogTitle>
+        <DialogContent>Tem certeza que deseja excluir essa operacao?</DialogContent>
+        <DialogActions>
+          <Button onClick={() => setDeleteId(null)}>Cancelar</Button>
+          <Button onClick={handleDelete} color="error" variant="contained">Excluir</Button>
+        </DialogActions>
+      </Dialog>
+    </Box>
+  );
+}
+```
+
+#### OperationsForm
+
+Crie `src/pages/Operations/OperationsForm.tsx`:
+
+```typescript
+import { useState, useEffect } from 'react';
+import {
+  Box, Paper, TextField, Button, Typography, Switch, FormControlLabel, Alert,
+} from '@mui/material';
+import { useNavigate, useParams } from 'react-router-dom';
+import { operationsApi } from '../../api/operation.api';
+
+/**
+ * OperationsForm — formulario de criacao/edicao de operacoes.
+ *
+ * DIFERENCAS em relacao ao CategoryForm:
+ * 1. Nao tem campo "description" (operacoes sao mais simples)
+ * 2. Usa "status" ao inves de "isActive"
+ * 3. Apenas 2 campos: name (texto) e status (switch boolean)
+ */
+export default function OperationsForm() {
+  const navigate = useNavigate();
+  const { id } = useParams<{ id: string }>();
+  const isEdit = Boolean(id);
+
+  const [name, setName] = useState('');
+  const [status, setStatus] = useState(true);   // "status" ao inves de "isActive"
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (id) {
+      operationsApi.getById(id).then((operation) => {
+        setName(operation.name);
+        setStatus(operation.status);
+      });
+    }
+  }, [id]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+
+    try {
+      if (isEdit) {
+        await operationsApi.update(id!, { name, status });
+      } else {
+        await operationsApi.create({ name, status });
+      }
+      navigate('/operations');
+    } catch (err: any) {
+      setError(err.response?.data?.message || 'Erro ao salvar');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Box maxWidth={600}>
+      <Typography variant="h5" gutterBottom>
+        {isEdit ? 'Editar Operacao' : 'Nova Operacao'}
+      </Typography>
+
+      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+
+      <Paper sx={{ p: 3 }}>
+        <form onSubmit={handleSubmit}>
+          <TextField label="Nome" fullWidth required margin="normal"
+            value={name} onChange={(e) => setName(e.target.value)} />
+
+          {/** Switch de status (nao isActive) */}
+          <FormControlLabel
+            control={<Switch checked={status} onChange={(e) => setStatus(e.target.checked)} />}
+            label="Ativo" sx={{ mt: 1 }}
+          />
+
+          <Box sx={{ mt: 3, display: 'flex', gap: 2 }}>
+            <Button type="submit" variant="contained" disabled={loading}>
+              {loading ? 'Salvando...' : 'Salvar'}
+            </Button>
+            <Button variant="outlined" onClick={() => navigate('/operations')}>Cancelar</Button>
+          </Box>
+        </form>
+      </Paper>
+    </Box>
+  );
+}
+```
 
 ### 5.12 Paginas ACL (Users, Roles, Permissions)
 
