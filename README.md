@@ -5191,43 +5191,370 @@ export default function RoleForm() {
 
 #### RolesList
 
-Crie `src/pages/Roles/RolesList.tsx` — segue o padrao de CategoriesList, com coluna especial para permissions:
+Crie `src/pages/Roles/RolesList.tsx`:
 
 ```typescript
-// Coluna que renderiza permissions como chips agrupados:
-{
-  field: 'permissions', headerName: 'Permissions', flex: 2, sortable: false,
-  renderCell: ({ value }) => (
-    <Stack direction="row" spacing={0.5} flexWrap="wrap">
-      {value?.slice(0, 5).map((p: any) => (
-        <Chip key={p.id} label={p.name} size="small" variant="outlined" />
-      ))}
-      {value?.length > 5 && <Chip label={`+${value.length - 5}`} size="small" />}
-    </Stack>
-  ),
-},
+import { useState } from 'react';
+import {
+  Box, Typography, Button, TextField, IconButton, Stack, Chip,
+  Dialog, DialogTitle, DialogContent, DialogActions,
+} from '@mui/material';
+import { DataGrid, type GridColDef } from '@mui/x-data-grid';
+import { Add, Edit, Delete, FilterAltOff } from '@mui/icons-material';
+import { useNavigate } from 'react-router-dom';
+import { useServerDataGrid } from '../../hooks/useServerDataGrid';
+import { rolesApi } from '../../api/roles.api';
+import type { RoleFilter } from '../../types/role.types';
+
+/**
+ * RolesList — listagem de roles (admin only).
+ *
+ * DIFERENCIAIS em relacao as listas CRUD:
+ * 1. Coluna "Permissions" que renderiza chips com o nome de cada permission
+ *    - Mostra no maximo 5 chips para nao estourar a linha
+ *    - Se tem mais de 5, exibe um chip "+N" indicando quantas faltam
+ * 2. Coluna "Descricao" com o texto descritivo do role
+ * 3. Filtro simples apenas por nome
+ */
+export default function RolesList() {
+  const navigate = useNavigate();
+  const [deleteId, setDeleteId] = useState<string | null>(null);
+
+  const {
+    rows, rowCount, loading,
+    paginationModel, setPaginationModel,
+    sortModel, setSortModel,
+    filters, setFilters, resetFilters,
+    refetch,
+  } = useServerDataGrid<RoleFilter>({
+    fetchFn: rolesApi.getAll,
+    initialFilters: { name: '' },
+  });
+
+  const columns: GridColDef[] = [
+    { field: 'name', headerName: 'Nome', width: 150 },
+    { field: 'description', headerName: 'Descricao', flex: 1 },
+    {
+      /**
+       * Coluna de permissions — renderiza cada permission como um Chip.
+       *
+       * O backend retorna: { ..., permissions: [{ id, name, ... }, ...] }
+       *
+       * Para evitar que a celula fique muito larga quando o role tem muitas
+       * permissions (ex: admin com 24), limitamos a exibicao a 5 chips.
+       * Se houver mais, mostramos um chip extra "+N" com a quantidade restante.
+       *
+       * Exemplo visual para admin (24 permissions):
+       *   [users.create] [users.view] [users.edit] [users.delete] [categories.create] [+19]
+       */
+      field: 'permissions', headerName: 'Permissions', flex: 2, sortable: false,
+      renderCell: ({ value }) => (
+        <Stack direction="row" spacing={0.5} flexWrap="wrap" sx={{ py: 0.5 }}>
+          {value?.slice(0, 5).map((p: any) => (
+            <Chip key={p.id} label={p.name} size="small" variant="outlined" />
+          ))}
+          {/* Chip "+N" — so aparece se tem mais de 5 permissions */}
+          {value?.length > 5 && (
+            <Chip label={`+${value.length - 5}`} size="small" color="primary" />
+          )}
+        </Stack>
+      ),
+    },
+    {
+      field: 'createdAt', headerName: 'Criado em', width: 150,
+      renderCell: ({ value }) => new Date(value).toLocaleDateString('pt-BR'),
+    },
+    {
+      field: 'actions', headerName: 'Acoes', width: 120, sortable: false,
+      renderCell: ({ row }) => (
+        <Stack direction="row" spacing={1}>
+          <IconButton size="small" onClick={() => navigate(`/roles/${row.id}/edit`)}>
+            <Edit fontSize="small" />
+          </IconButton>
+          <IconButton size="small" color="error" onClick={() => setDeleteId(row.id)}>
+            <Delete fontSize="small" />
+          </IconButton>
+        </Stack>
+      ),
+    },
+  ];
+
+  const handleDelete = async () => {
+    if (!deleteId) return;
+    await rolesApi.delete(deleteId);
+    setDeleteId(null);
+    refetch();
+  };
+
+  return (
+    <Box>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 2 }}>
+        <Typography variant="h5">Roles</Typography>
+        <Button variant="contained" startIcon={<Add />} onClick={() => navigate('/roles/new')}>
+          Nova Role
+        </Button>
+      </Box>
+
+      <Stack direction="row" spacing={2} sx={{ mb: 2 }}>
+        <TextField label="Nome" size="small" value={filters.name}
+          onChange={(e) => setFilters({ ...filters, name: e.target.value })} />
+        <IconButton onClick={resetFilters} title="Limpar filtros">
+          <FilterAltOff />
+        </IconButton>
+      </Stack>
+
+      <DataGrid
+        rows={rows} columns={columns} rowCount={rowCount} loading={loading}
+        pageSizeOptions={[5, 10, 25]}
+        paginationModel={paginationModel} onPaginationModelChange={setPaginationModel}
+        sortModel={sortModel} onSortModelChange={setSortModel}
+        paginationMode="server" sortingMode="server"
+        disableRowSelectionOnClick
+        getRowHeight={() => 'auto'}   // Permite que a linha cresça para exibir os chips
+      />
+
+      <Dialog open={!!deleteId} onClose={() => setDeleteId(null)}>
+        <DialogTitle>Confirmar exclusao</DialogTitle>
+        <DialogContent>
+          Tem certeza que deseja excluir esta role? Usuarios que possuem apenas esta role
+          ficarao sem permissoes.
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setDeleteId(null)}>Cancelar</Button>
+          <Button onClick={handleDelete} color="error" variant="contained">Excluir</Button>
+        </DialogActions>
+      </Dialog>
+    </Box>
+  );
+}
 ```
 
-#### PermissionsList e PermissionForm
+#### PermissionsList
 
-Crie `src/pages/Permissions/PermissionsList.tsx` e `src/pages/Permissions/PermissionForm.tsx`:
-
-- **PermissionsList**: DataGrid simples com colunas `name` e `description`, filtro por `name`
-- **PermissionForm**: Apenas 2 campos — `name` (ex: `categories.create`) e `description` (ex: "Permite criar categorias")
-
-O padrao eh identico ao CategoryForm, so que sem `isActive` e com campos diferentes:
+Crie `src/pages/Permissions/PermissionsList.tsx`:
 
 ```typescript
-// PermissionForm — campos:
-<TextField label="Nome" fullWidth required margin="normal"
-  placeholder="modulo.acao (ex: categories.create)"
-  value={name} onChange={(e) => setName(e.target.value)}
-  helperText="Convencao: modulo.acao — ex: users.create, products.delete"
-/>
-<TextField label="Descricao" fullWidth margin="normal"
-  value={description} onChange={(e) => setDescription(e.target.value)}
-  helperText="Descricao legivel — ex: Permite criar categorias"
-/>
+import { useState } from 'react';
+import {
+  Box, Typography, Button, TextField, IconButton, Stack,
+  Dialog, DialogTitle, DialogContent, DialogActions,
+} from '@mui/material';
+import { DataGrid, type GridColDef } from '@mui/x-data-grid';
+import { Add, Edit, Delete, FilterAltOff } from '@mui/icons-material';
+import { useNavigate } from 'react-router-dom';
+import { useServerDataGrid } from '../../hooks/useServerDataGrid';
+import { permissionsApi } from '../../api/permission.api';
+import type { PermissionFilter } from '../../types/permission.types';
+
+/**
+ * PermissionsList — listagem de permissions (admin only).
+ *
+ * Esta eh a lista mais simples do projeto:
+ * - Apenas 2 colunas de dados: name e description
+ * - Apenas 1 filtro: name
+ * - Sem colunas com renderCell complexo (sem chips, sem relacoes)
+ *
+ * Permissions sao o nivel mais granular do ACL e seguem a convencao
+ * "modulo.acao" (ex: "users.create", "products.delete").
+ */
+export default function PermissionsList() {
+  const navigate = useNavigate();
+  const [deleteId, setDeleteId] = useState<string | null>(null);
+
+  const {
+    rows, rowCount, loading,
+    paginationModel, setPaginationModel,
+    sortModel, setSortModel,
+    filters, setFilters, resetFilters,
+    refetch,
+  } = useServerDataGrid<PermissionFilter>({
+    fetchFn: permissionsApi.getAll,
+    initialFilters: { name: '' },
+  });
+
+  const columns: GridColDef[] = [
+    {
+      /** Nome da permission no formato "modulo.acao" (ex: users.create) */
+      field: 'name', headerName: 'Nome', flex: 1,
+    },
+    {
+      /** Descricao legivel (ex: "Permite criar usuarios") */
+      field: 'description', headerName: 'Descricao', flex: 2,
+    },
+    {
+      field: 'createdAt', headerName: 'Criado em', width: 150,
+      renderCell: ({ value }) => new Date(value).toLocaleDateString('pt-BR'),
+    },
+    {
+      field: 'actions', headerName: 'Acoes', width: 120, sortable: false,
+      renderCell: ({ row }) => (
+        <Stack direction="row" spacing={1}>
+          <IconButton size="small" onClick={() => navigate(`/permissions/${row.id}/edit`)}>
+            <Edit fontSize="small" />
+          </IconButton>
+          <IconButton size="small" color="error" onClick={() => setDeleteId(row.id)}>
+            <Delete fontSize="small" />
+          </IconButton>
+        </Stack>
+      ),
+    },
+  ];
+
+  const handleDelete = async () => {
+    if (!deleteId) return;
+    await permissionsApi.delete(deleteId);
+    setDeleteId(null);
+    refetch();
+  };
+
+  return (
+    <Box>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 2 }}>
+        <Typography variant="h5">Permissions</Typography>
+        <Button variant="contained" startIcon={<Add />} onClick={() => navigate('/permissions/new')}>
+          Nova Permission
+        </Button>
+      </Box>
+
+      <Stack direction="row" spacing={2} sx={{ mb: 2 }}>
+        <TextField label="Nome" size="small" value={filters.name}
+          onChange={(e) => setFilters({ ...filters, name: e.target.value })} />
+        <IconButton onClick={resetFilters} title="Limpar filtros">
+          <FilterAltOff />
+        </IconButton>
+      </Stack>
+
+      <DataGrid
+        rows={rows} columns={columns} rowCount={rowCount} loading={loading}
+        pageSizeOptions={[5, 10, 25]}
+        paginationModel={paginationModel} onPaginationModelChange={setPaginationModel}
+        sortModel={sortModel} onSortModelChange={setSortModel}
+        paginationMode="server" sortingMode="server"
+        disableRowSelectionOnClick
+      />
+
+      <Dialog open={!!deleteId} onClose={() => setDeleteId(null)}>
+        <DialogTitle>Confirmar exclusao</DialogTitle>
+        <DialogContent>
+          Tem certeza que deseja excluir esta permission? Roles que usam esta permission
+          perderao esse acesso.
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setDeleteId(null)}>Cancelar</Button>
+          <Button onClick={handleDelete} color="error" variant="contained">Excluir</Button>
+        </DialogActions>
+      </Dialog>
+    </Box>
+  );
+}
+```
+
+#### PermissionForm
+
+Crie `src/pages/Permissions/PermissionForm.tsx`:
+
+```typescript
+import { useState, useEffect } from 'react';
+import {
+  Box, Paper, TextField, Button, Typography, Alert,
+} from '@mui/material';
+import { useNavigate, useParams } from 'react-router-dom';
+import { permissionsApi } from '../../api/permission.api';
+
+/**
+ * PermissionForm — formulario de criacao/edicao de permissions (admin only).
+ *
+ * Este eh o formulario mais simples do projeto — apenas 2 campos:
+ * 1. name  — Nome tecnico no formato "modulo.acao" (ex: "users.create")
+ * 2. description — Descricao legivel para humanos (ex: "Permite criar usuarios")
+ *
+ * DIFERENCAS em relacao ao CategoryForm:
+ * - Nao tem Switch isActive (permissions nao podem ser desativadas)
+ * - Tem helperText nos campos para guiar o usuario na convencao de nomes
+ * - Apenas 2 campos (CategoryForm tem 3: name, description, isActive)
+ *
+ * CONVENCAO DE NOMES:
+ * As permissions seguem o padrao "modulo.acao", onde:
+ * - modulo: nome do modulo no plural (users, categories, products, operations, roles, permissions)
+ * - acao: create, view, edit, delete
+ * Exemplos: "users.create", "products.delete", "categories.view"
+ */
+export default function PermissionForm() {
+  const navigate = useNavigate();
+  const { id } = useParams<{ id: string }>();
+  const isEdit = Boolean(id);
+
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  /** Se editando, carrega os dados da permission existente */
+  useEffect(() => {
+    if (id) {
+      permissionsApi.getById(id).then((permission) => {
+        setName(permission.name);
+        setDescription(permission.description || '');
+      });
+    }
+  }, [id]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+
+    try {
+      if (isEdit) {
+        await permissionsApi.update(id!, { name, description });
+      } else {
+        await permissionsApi.create({ name, description });
+      }
+      navigate('/permissions');
+    } catch (err: any) {
+      setError(err.response?.data?.message || 'Erro ao salvar');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <Box maxWidth={600}>
+      <Typography variant="h5" gutterBottom>
+        {isEdit ? 'Editar Permission' : 'Nova Permission'}
+      </Typography>
+
+      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+
+      <Paper sx={{ p: 3 }}>
+        <form onSubmit={handleSubmit}>
+          {/**
+           * Campo nome — com placeholder e helperText para guiar o usuario.
+           * helperText aparece abaixo do campo como texto de ajuda.
+           * placeholder aparece dentro do campo quando vazio (texto cinza).
+           */}
+          <TextField label="Nome" fullWidth required margin="normal"
+            placeholder="modulo.acao (ex: categories.create)"
+            value={name} onChange={(e) => setName(e.target.value)}
+            helperText="Convencao: modulo.acao — ex: users.create, products.delete"
+          />
+
+          <TextField label="Descricao" fullWidth margin="normal"
+            value={description} onChange={(e) => setDescription(e.target.value)}
+            helperText="Descricao legivel — ex: Permite criar categorias"
+          />
+
+          <Box sx={{ mt: 3, display: 'flex', gap: 2 }}>
+            <Button type="submit" variant="contained" disabled={loading}>
+              {loading ? 'Salvando...' : 'Salvar'}
+            </Button>
+            <Button variant="outlined" onClick={() => navigate('/permissions')}>Cancelar</Button>
+          </Box>
+        </form>
+      </Paper>
+    </Box>
+  );
+}
 ```
 
 ### 5.13 Rotas da aplicacao (App.tsx)
