@@ -5,7 +5,7 @@ import {
 } from '@mui/material';
 import { useNavigate, useParams } from 'react-router-dom';
 import { rolesApi } from '../../api/roles.api';
-import { permissionsApi } from '../../api/permissions.api';
+import { permissionsApi } from '../../api/permission.api';
 import type { Permission } from '../../types/permission.types';
 
 /**

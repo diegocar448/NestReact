@@ -23,7 +23,7 @@
 // reflect-metadata e necessario fora do NestJS para que os decorators do TypeORM funcionem
 import 'reflect-metadata';
 import { DataSource } from 'typeorm';
-import * as bcrypt from 'bcrypt';
+import * as bcrypt from 'bcryptjs';
 import { User } from '../users/entities/user.entity.js';
 import { Category } from '../categories/entities/category.entity.js';
 import { Product } from '../products/entities/product.entity.js';

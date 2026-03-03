@@ -59,6 +59,7 @@ async function bootstrap() {
   SwaggerModule.setup('docs', app, document);  // Rota do Swagger: /docs
 
   // Inicia o servidor na porta da variavel de ambiente PORT ou 3000 (fallback)
-  await app.listen(process.env.PORT ?? 3000);
+  // '0.0.0.0' e obrigatorio para funcionar dentro de containers Docker
+  await app.listen(process.env.PORT ?? 3000, '0.0.0.0');
 }
 bootstrap();

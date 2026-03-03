@@ -53,7 +53,7 @@ Tutorial passo a passo para construir uma aplicacao fullstack com **NestJS** (ba
 | **Backend Framework** | NestJS | 11.x | Framework opinado com injecao de dependencias, modulos e decorators |
 | **ORM** | TypeORM | 0.3.x | Mapeia classes TypeScript para tabelas SQL (entities -> tabelas) |
 | **Autenticacao** | Passport + JWT | - | Estrategia stateless: token assinado no login, validado a cada request |
-| **Hash de Senhas** | bcrypt | - | Algoritmo de hash adaptativo (custo 12 = ~250ms por hash) |
+| **Hash de Senhas** | bcryptjs | - | Algoritmo de hash adaptativo em JS puro (custo 12 = ~250ms por hash). Compativel com Alpine Linux |
 | **Banco de Dados** | PostgreSQL | 16 | Banco relacional robusto com suporte a UUID, ILIKE, JSON |
 | **Frontend Framework** | React | 18.x | Biblioteca para construir interfaces com componentes reutilizaveis |
 | **Build Tool** | Vite | 5.x | Dev server com HMR (Hot Module Replacement) instantaneo |
@@ -101,6 +101,7 @@ O admin com role "admin" herda as 24 permissions (6 modulos x 4 acoes).
 1. [Pre-requisitos](#1-pre-requisitos)
 2. [Estrutura do Projeto](#2-estrutura-do-projeto)
 3. [Configuracao do Docker](#3-configuracao-do-docker)
+   - [Checkpoint 1: Verificando a infraestrutura](#checkpoint-1-verificando-a-infraestrutura)
 4. [Backend - NestJS](#4-backend---nestjs)
    - 4.1 [Criando o projeto](#41-criando-o-projeto)
    - 4.2 [Configuracao do banco de dados](#42-configuracao-do-banco-de-dados)
@@ -116,6 +117,7 @@ O admin com role "admin" herda as 24 permissions (6 modulos x 4 acoes).
    - 4.12 [Registrando tudo no AppModule](#412-registrando-tudo-no-appmodule)
    - 4.13 [Seed do banco de dados](#413-seed-do-banco-de-dados)
    - 4.14 [Swagger (documentacao da API)](#414-swagger-documentacao-da-api)
+   - [Checkpoint 2: Testando o backend](#checkpoint-2-testando-o-backend)
 5. [Frontend - React + Vite + MUI](#5-frontend---react--vite--mui)
    - 5.1 [Criando o projeto](#51-criando-o-projeto)
    - 5.2 [Configuracao do Axios](#52-configuracao-do-axios)
@@ -130,12 +132,13 @@ O admin com role "admin" herda as 24 permissions (6 modulos x 4 acoes).
    - 5.11 [Paginas CRUD (Categories, Products, Operations)](#511-paginas-crud-categories-products-operations)
    - 5.12 [Paginas ACL (Users, Roles, Permissions)](#512-paginas-acl-users-roles-permissions)
    - 5.13 [Rotas da aplicacao (App.tsx)](#513-rotas-da-aplicacao-apptsx)
-6. [Executando a Aplicacao](#6-executando-a-aplicacao)
+   - [Checkpoint 3: Aplicacao completa](#checkpoint-3-aplicacao-completa)
+6. [Referencia Rapida](#6-referencia-rapida)
 7. [Credenciais de Teste](#7-credenciais-de-teste)
 8. [Diagrama do Banco de Dados](#8-diagrama-do-banco-de-dados)
 9. [Endpoints da API](#9-endpoints-da-api)
 10. [Fluxo de Autenticacao e Autorizacao](#10-fluxo-de-autenticacao-e-autorizacao)
-11. [Solucao de Problemas (Troubleshooting)](#11-solucao-de-problemas-troubleshooting)
+11. [Dicas e Notas Importantes](#11-dicas-e-notas-importantes)
 
 ---
 
@@ -203,7 +206,7 @@ nestreact/
 │       │
 │       ├── auth/                     # AUTENTICACAO — login, registro, perfil
 │       │   ├── auth.module.ts        # Configura JWT (secret, expiracao) e Passport
-│       │   ├── auth.service.ts       # Logica: hash bcrypt, gerar JWT, validar credenciais
+│       │   ├── auth.service.ts       # Logica: hash bcryptjs, gerar JWT, validar credenciais
 │       │   ├── auth.controller.ts    # Rotas: POST /register, POST /login, GET /profile
 │       │   ├── dto/
 │       │   │   ├── login.dto.ts      # Validacao: email (IsEmail) + password (IsNotEmpty)
@@ -436,11 +439,17 @@ volumes:
 
 **O que cada servico faz:**
 
-- **postgres**: Banco de dados PostgreSQL 16. Os dados persistem no volume `pgdata` — mesmo que voce destrua e recrie o container, os dados permanecem.
+- **postgres**: Banco de dados PostgreSQL 16. Os dados persistem no volume `pgdata` — mesmo que voce destrua e recrie o container, os dados permanecem. **Cuidado:** `docker compose down -v` apaga o volume e todos os dados!
 - **backend**: API NestJS na porta 3000. Usa `service_healthy` para garantir que o Postgres ja esta aceitando conexoes antes de subir.
 - **frontend**: SPA React na porta 5173. O Vite roda em modo dev com HMR (Hot Module Replacement) — qualquer mudanca no codigo atualiza o browser instantaneamente.
 
 > **Nota sobre `DB_HOST`**: No desenvolvimento local (sem Docker), o host eh `localhost`. Dentro do Docker Compose, os containers se comunicam pelo nome do servico (ex: `postgres`), que o Docker resolve automaticamente via DNS interno.
+
+> **Nota para usuarios WSL2**: Se ao rodar `docker compose build` aparecer o erro `failed to solve: error getting credentials`, edite o arquivo `~/.docker/config.json` dentro do WSL e remova o campo `credsStore`:
+> ```json
+> { "auths": {} }
+> ```
+> Em seguida, proteja o arquivo contra sobrescrita do Docker Desktop: `chmod 444 ~/.docker/config.json`
 
 ### 3.3 Arquivo `.gitignore`
 
@@ -452,6 +461,32 @@ dist/               # Build de producao (gerado via npm run build)
 .DS_Store           # Metadados do macOS (irrelevantes para o projeto)
 coverage/           # Relatorios de cobertura de testes
 ```
+
+---
+
+### Checkpoint 1: Verificando a infraestrutura
+
+Antes de escrever qualquer codigo, vamos garantir que o Docker e o PostgreSQL estao funcionando corretamente.
+
+```bash
+# Sobe apenas o banco de dados
+docker compose up postgres
+
+# Em outro terminal, verifique que o Postgres esta pronto
+docker compose exec postgres pg_isready -U postgres
+# Esperado: localhost:5432 - accepting connections
+
+# Teste a conexao e veja o banco criado automaticamente
+docker compose exec postgres psql -U postgres -d nestreact -c '\dt'
+# Esperado: "Did not find any relations." (ainda nao criamos tabelas)
+
+# Pare o container (sem -v para nao perder dados)
+docker compose down
+```
+
+> **Se o `docker compose build` falhar** com `error getting credentials` no WSL2, veja a nota na secao 3.2 sobre como corrigir o `~/.docker/config.json`.
+
+Se voce viu `accepting connections`, o ambiente esta pronto. Vamos construir o backend!
 
 ---
 
@@ -484,22 +519,24 @@ cd backend
 # passport             -> Framework de autenticacao para Node.js
 # passport-jwt         -> Estrategia Passport para validar JWT em headers
 # @nestjs/swagger      -> Gera documentacao interativa da API (Swagger UI)
-# bcrypt               -> Hash de senhas com algoritmo adaptativo (seguro contra brute force)
+# bcryptjs             -> Hash de senhas em JS puro (usa bcryptjs em vez de bcrypt para compatibilidade com Alpine Linux)
 # class-transformer    -> Transforma objetos planos em instancias de classe (usado nos DTOs)
 # class-validator      -> Decorators de validacao (@IsEmail, @IsNotEmpty, @MinLength, etc.)
 # reflect-metadata     -> Necessario para decorators TypeScript funcionarem
 # rxjs                 -> Programacao reativa (dependencia interna do NestJS)
 npm install @nestjs/config @nestjs/typeorm typeorm pg \
   @nestjs/jwt @nestjs/passport passport passport-jwt \
-  @nestjs/swagger bcrypt class-transformer class-validator \
+  @nestjs/swagger bcryptjs class-transformer class-validator \
   reflect-metadata rxjs
 
 # === DEPENDENCIAS DE DESENVOLVIMENTO ===
-# @types/bcrypt        -> Tipagens TypeScript para a lib bcrypt
+# @types/bcryptjs      -> Tipagens TypeScript para a lib bcryptjs
 # @types/passport-jwt  -> Tipagens TypeScript para passport-jwt
 # ts-node              -> Executa TypeScript diretamente (usado no seed e testes)
-npm install -D @types/bcrypt @types/passport-jwt ts-node
+npm install -D @types/bcryptjs @types/passport-jwt ts-node
 ```
+
+> **Por que `bcryptjs` e nao `bcrypt`?** O pacote `bcrypt` (nativo em C++) requer compilacao com `node-gyp` e depende de `python` e `make`. No Alpine Linux (imagem Docker `node:20-alpine`), a libc usada eh musl (nao glibc), o que causa segfaults (exit code 139) em tempo de execucao. O `bcryptjs` eh uma implementacao 100% JavaScript com a mesma API — funciona em qualquer ambiente sem compilacao nativa.
 
 **Dockerfile do backend** (`backend/Dockerfile`):
 
@@ -554,11 +591,13 @@ CMD ["npm", "run", "start:dev"]  # Inicia o NestJS em modo desenvolvimento com h
   "collection": "@nestjs/schematics",                    // Schematics usados pelo "nest generate"
   "sourceRoot": "src",                                    // Pasta raiz do codigo fonte
   "compilerOptions": {
-    "deleteOutDir": true,                                 // Limpa a pasta dist/ antes de cada build
+    "deleteOutDir": false,                                // NAO apaga dist/ antes de compilar (necessario para Docker volumes)
     "plugins": ["@nestjs/swagger"]                        // Plugin que gera metadados do Swagger automaticamente
   }
 }
 ```
+
+> **Sobre `deleteOutDir: false`**: Em desenvolvimento com Docker, o bind mount (`./backend:/app`) compartilha a pasta `dist/` entre host e container. Se `deleteOutDir` fosse `true`, o NestJS tentaria deletar essa pasta a cada recompilacao, causando erro `EBUSY: resource busy or locked` pois o Docker mantem um lock no mount point. Com `false`, o compilador apenas sobrescreve os arquivos existentes.
 
 > **Sobre o plugin `@nestjs/swagger`**: Este plugin analisa os DTOs e entities do projeto em tempo de compilacao e gera automaticamente a documentacao do Swagger. Sem ele, voce precisaria adicionar decorators `@ApiProperty()` em cada campo manualmente.
 
@@ -1688,7 +1727,7 @@ Crie `src/users/users.service.ts`:
 import { Injectable, ConflictException, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import * as bcrypt from 'bcrypt';
+import * as bcrypt from 'bcryptjs';
 import { User } from './entities/user.entity.js';
 import { CreateUserDto } from './dto/create-user.dto.js';
 import { UpdateUserDto } from './dto/update-user.dto.js';
@@ -2037,7 +2076,7 @@ Crie `src/auth/auth.service.ts`:
 ```typescript
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import * as bcrypt from 'bcrypt';
+import * as bcrypt from 'bcryptjs';
 import { UsersService } from '../users/users.service.js';
 import { LoginDto } from './dto/login.dto.js';
 import { RegisterDto } from './dto/register.dto.js';
@@ -2562,7 +2601,7 @@ Crie `src/database/seed.ts`:
 ```typescript
 import 'reflect-metadata';            // Necessario para decorators TypeORM funcionarem
 import { DataSource } from 'typeorm';
-import * as bcrypt from 'bcrypt';
+import * as bcrypt from 'bcryptjs';
 import { User } from '../users/entities/user.entity.js';
 import { Category } from '../categories/entities/category.entity.js';
 import { Product } from '../products/entities/product.entity.js';
@@ -2778,12 +2817,64 @@ async function bootstrap() {
   SwaggerModule.setup('docs', app, document);   // Monta em /docs (sem prefixo /api)
 
   // Inicia o servidor HTTP na porta definida (default: 3000)
-  await app.listen(process.env.PORT ?? 3000);
+  // '0.0.0.0' e obrigatorio para funcionar dentro de containers Docker
+  await app.listen(process.env.PORT ?? 3000, '0.0.0.0');
 }
 bootstrap();
 ```
 
+> **Sobre `'0.0.0.0'` no `app.listen()`**: Assim como o Vite, o NestJS precisa escutar em `0.0.0.0` dentro do Docker. Sem esse parametro, o Express (usado internamente pelo NestJS) escuta apenas em `127.0.0.1`, tornando a API inacessivel fora do container — mesmo com port mapping configurado no `docker-compose.yml`.
+
 Acesse a documentacao em: **http://localhost:3000/docs**
+
+---
+
+### Checkpoint 2: Testando o backend
+
+O backend esta completo! Vamos subi-lo junto com o PostgreSQL e verificar que tudo funciona.
+
+```bash
+# Sobe postgres + backend (sem o frontend por enquanto)
+docker compose up --build postgres backend
+
+# Aguarde ate ver nos logs:
+#   backend-1  | Nest application successfully started
+```
+
+Em outro terminal, popule o banco com dados iniciais:
+
+```bash
+docker compose exec backend npx tsx src/database/seed.ts
+# Esperado: "Seed completed!" (ou mensagem similar de sucesso)
+```
+
+Agora teste o login:
+
+```bash
+curl -s -X POST http://localhost:3000/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"admin@example.com","password":"123456"}'
+
+# Esperado: {"accessToken":"eyJhbGciOi..."}
+```
+
+Se recebeu o `accessToken`, o backend esta 100% funcional! Teste tambem:
+
+| Verificacao | Comando / URL | Resultado esperado |
+|-------------|--------------|-------------------|
+| Swagger | Abra http://localhost:3000/docs no browser | Interface interativa da API |
+| Listar usuarios (com token) | `curl -H "Authorization: Bearer <token>" http://localhost:3000/api/users` | Lista com 3+ usuarios |
+| Rota publica | `curl http://localhost:3000/api/auth/login -X POST -H "Content-Type: application/json" -d '{"email":"x","password":"x"}'` | `{"message":["email must be an email"]}` (validacao funciona) |
+
+**Credenciais de teste** (criadas pelo seed):
+
+| Email | Senha | Role | Acesso |
+|-------|-------|------|--------|
+| `admin@example.com` | `123456` | admin | **Acesso total** — todas as 24 permissions |
+| `manager@example.com` | `123456` | manager | Categorias + Produtos + Operacoes (CRUD) |
+| `user@example.com` | `123456` | user | **Somente leitura** — view de 3 modulos |
+
+Mantenha os containers rodando e vamos construir o frontend!
 
 ---
 
@@ -2834,9 +2925,16 @@ export default defineConfig({
   server: {
     host: '0.0.0.0',         // Aceita conexoes de qualquer IP (necessario para Docker)
     port: 5173,              // Porta do dev server
+    watch: {
+      usePolling: true,      // Necessario para Docker volumes (WSL2 nao suporta inotify)
+    },
   },
 })
 ```
+
+> **Sobre `host: '0.0.0.0'`**: Dentro de um container Docker, o servidor precisa escutar em todas as interfaces de rede (0.0.0.0) para ser acessivel via port mapping. Se usasse `localhost` (padrao), o servidor so aceitaria conexoes de dentro do container.
+
+> **Sobre `watch.usePolling`**: O Vite usa `inotify` do Linux para detectar mudancas em arquivos. Em Docker com volumes montados do host (especialmente no WSL2), o `inotify` nao funciona corretamente. O `usePolling` faz o Vite verificar periodicamente se os arquivos mudaram, garantindo que o hot-reload funcione.
 
 ### 5.2 Configuracao do Axios
 
@@ -5688,19 +5786,62 @@ createRoot(document.getElementById('root')!).render(
 
 ---
 
-## 6. Executando a Aplicacao
+### Checkpoint 3: Aplicacao completa
 
-### Opcao 1: Docker Compose (recomendada)
+O frontend esta pronto! Agora vamos subir todos os 3 servicos juntos e testar a aplicacao de ponta a ponta.
 
 ```bash
-# Na raiz do projeto — sobe os 3 servicos (postgres, backend, frontend)
+# Para os containers anteriores (se estiverem rodando)
+docker compose down
+
+# Sobe tudo: postgres + backend + frontend
 docker compose up --build
 
-# Em outro terminal, execute o seed para popular o banco com dados iniciais
-docker compose exec backend npm run seed
+# Aguarde ate ver nos logs:
+#   backend-1   | Nest application successfully started
+#   frontend-1  | VITE vX.X.X ready in XXXms
 ```
 
-Acesse:
+Se o banco foi resetado (voce usou `down -v` ou e a primeira vez), rode o seed em outro terminal:
+
+```bash
+docker compose exec backend npx tsx src/database/seed.ts
+```
+
+Agora abra o browser e teste:
+
+**1. Login** — Acesse http://localhost:5173/login
+   - Email: `admin@example.com` | Senha: `123456`
+   - Deve redirecionar para o Dashboard
+
+**2. Navegacao** — Verifique o sidebar:
+   - Dashboard, Categories, Products, Operations, Users, Roles, Permissions (admin ve tudo)
+
+**3. CRUD** — Crie uma categoria:
+   - Clique em Categories → botao "Novo" → preencha nome e descricao → Salvar
+   - A categoria deve aparecer na lista
+
+**4. ACL** — Teste diferentes perfis de acesso:
+   - Faca logout e entre como `user@example.com` / `123456`
+   - O sidebar NAO deve mostrar Users, Roles e Permissions
+   - Os botoes de criar/editar/excluir devem estar ocultos
+
+**5. Swagger** — Acesse http://localhost:3000/docs
+   - Documentacao interativa com todos os endpoints
+
+Parabens! A aplicacao esta completa e funcionando. As secoes a seguir sao de referencia.
+
+---
+
+## 6. Referencia Rapida
+
+### Docker Compose (subir tudo)
+
+```bash
+docker compose up --build          # Sobe postgres + backend + frontend
+docker compose exec backend npx tsx src/database/seed.ts   # Popula o banco (apenas na 1a vez)
+docker compose down                # Para tudo (sem -v para manter dados)
+```
 
 | Servico | URL | Descricao |
 |---------|-----|-----------|
@@ -5708,37 +5849,26 @@ Acesse:
 | Backend API | http://localhost:3000/api | Endpoints REST |
 | Swagger | http://localhost:3000/docs | Documentacao interativa da API |
 
-### Opcao 2: Desenvolvimento local
-
-**Terminal 1 — PostgreSQL (via Docker):**
+### Desenvolvimento local (sem Docker no backend/frontend)
 
 ```bash
-# Sobe apenas o banco de dados
+# Terminal 1 — Banco de dados
 docker compose up postgres
+
+# Terminal 2 — Backend
+cd backend && npm install && npm run seed && npm run start:dev
+
+# Terminal 3 — Frontend
+cd frontend && npm install && npm run dev
 ```
 
-**Terminal 2 — Backend:**
-
-```bash
-cd backend
-npm install              # Instala dependencias
-npm run seed             # Popula banco com dados iniciais
-npm run start:dev        # Inicia com hot-reload (recompila ao salvar)
-```
-
-**Terminal 3 — Frontend:**
-
-```bash
-cd frontend
-npm install              # Instala dependencias
-npm run dev              # Inicia Vite dev server com HMR na porta 5173
-```
+> **Nota**: Nao use `docker compose down -v` — a flag `-v` apaga volumes, incluindo todos os dados do PostgreSQL.
 
 ---
 
 ## 7. Credenciais de Teste
 
-Apos executar o seed (`npm run seed`), use estas credenciais para login:
+Credenciais criadas pelo seed (veja Checkpoint 2 para detalhes de teste):
 
 | Email | Senha | Role | Acesso | Permissions |
 |-------|-------|------|--------|-------------|
@@ -5999,68 +6129,36 @@ Headers: { Authorization: "Bearer eyJhbGciOi..." }
 
 ---
 
-## 11. Solucao de Problemas (Troubleshooting)
-
-### Erro: `ERR_UNKNOWN_FILE_EXTENSION ".ts"`
-
-**Causa**: O script de seed esta tentando executar TypeScript com `ts-node --esm`, que tem problemas com a configuracao `"module": "nodenext"`.
-
-**Solucao**: Use `npx tsx` ao inves de `ts-node`:
-```json
-"seed": "npx tsx src/database/seed.ts"
-```
-
-### Erro: `Cannot find module '...entity.js'`
-
-**Causa**: Ao usar `ts-node` no modo CommonJS, ele nao resolve imports com extensao `.js` para arquivos `.ts`.
-
-**Solucao**: Use `npx tsx` que lida com ambos os formatos automaticamente.
+## 11. Dicas e Notas Importantes
 
 ### Swagger carregando infinitamente
 
-**Causa 1**: O pacote `@nestjs/swagger` nao esta instalado.
-```bash
-npm install @nestjs/swagger
-```
-
-**Causa 2**: O caminho do Swagger esta conflitando com o `setGlobalPrefix('api')`.
+Verifique que `@nestjs/swagger` esta instalado e que o caminho nao usa o prefixo global:
 ```typescript
-// ERRADO (causa conflito com o prefixo):
-SwaggerModule.setup('api/docs', app, document);
-
-// CORRETO:
+// CORRETO — sem prefixo /api:
 SwaggerModule.setup('docs', app, document);
 // Acesse em: http://localhost:3000/docs
 ```
 
-### Erro: `ECONNREFUSED` ao conectar no banco
+### Erro `401 Unauthorized` em todas as rotas
 
-**Causa**: O PostgreSQL ainda nao esta pronto quando o backend tenta conectar.
+O token JWT nao esta sendo enviado ou expirou:
+1. Faca login via POST `/api/auth/login` (credenciais na secao 7)
+2. Envie o token no header: `Authorization: Bearer <token>`
+3. O frontend faz isso automaticamente via interceptor do Axios (secao 5.2)
 
-**Solucao**: No `docker-compose.yml`, use `depends_on` com `condition: service_healthy` para esperar o Postgres ficar pronto.
+### Erro `ECONNREFUSED` ao conectar no banco
 
-### Erro: `401 Unauthorized` em todas as rotas
+O PostgreSQL ainda nao estava pronto. O `docker-compose.yml` ja usa `depends_on` com `condition: service_healthy` para evitar isso. Se acontecer fora do Docker, aguarde o Postgres iniciar antes de subir o backend.
 
-**Causa**: Voce nao esta enviando o token JWT ou ele expirou.
+### Checklist de verificacao rapida
 
-**Solucao**:
-1. Faca login via POST `/api/auth/login`
-2. Copie o `accessToken` da resposta
-3. Envie no header: `Authorization: Bearer <token>`
+Se algo nao funcionar, verifique nesta ordem:
 
-### Frontend nao conecta na API
-
-**Causa**: CORS nao habilitado ou URL da API incorreta.
-
-**Solucao**:
-1. Verifique que `app.enableCors()` esta no `main.ts`
-2. Verifique a variavel `VITE_API_URL` no `.env` ou `docker-compose.yml`
-3. Confirme que o backend esta rodando na porta 3000
-
-### Dados nao aparecem apos o seed
-
-**Causa**: O seed foi executado em um banco diferente do que o backend esta usando.
-
-**Solucao**:
-1. Verifique que `DB_HOST` eh `localhost` (dev local) ou `postgres` (Docker)
-2. Execute o seed no mesmo contexto: `docker compose exec backend npm run seed` (Docker) ou `npm run seed` (local)
+| # | O que verificar | Como verificar |
+|---|----------------|----------------|
+| 1 | Containers rodando | `docker compose ps` (todos com status "Up") |
+| 2 | Backend respondendo | `curl http://localhost:3000/api` (deve retornar 404, nao timeout) |
+| 3 | Seed executado | `docker compose exec postgres psql -U postgres -d nestreact -c "SELECT count(*) FROM users;"` (deve retornar 3+) |
+| 4 | Frontend respondendo | Abrir `http://localhost:5173/login` no browser |
+| 5 | VITE_API_URL correto | Arquivo `frontend/.env` deve conter `VITE_API_URL=http://localhost:3000/api` |
