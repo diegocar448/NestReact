@@ -3342,15 +3342,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
 > **Conceito**: O `createTheme({ palette: { mode } })` do MUI ajusta automaticamente TODAS as cores dos componentes (backgrounds, textos, borders) para dark ou light mode. Voce nao precisa mudar CSS manualmente — basta alternar o `mode`.
 
-> **Para usar no Header**, adicione um botao de toggle:
-> ```typescript
-> import { useTheme } from '../../contexts/ThemeContext';
-> const { mode, toggleTheme } = useTheme();
-> // No JSX:
-> <IconButton color="inherit" onClick={toggleTheme}>
->   {mode === 'dark' ? <LightMode /> : <DarkMode />}
-> </IconButton>
-> ```
+> **Integracao**: O Header.tsx ja importa `useTheme()` deste contexto e renderiza um `IconButton` com toggle dark/light mode. Veja o codigo completo do Header na secao 5.8 abaixo.
 
 ### 5.6 Hooks customizados
 
@@ -3602,6 +3594,7 @@ Crie `src/components/Layout/Header.tsx`:
 import { AppBar, Toolbar, Typography, IconButton, Box, Button } from '@mui/material';
 import { Logout as LogoutIcon, DarkMode, LightMode } from '@mui/icons-material';
 import { useAuth } from '../../hooks/useAuth';
+import { useTheme } from '../../contexts/ThemeContext';
 
 /**
  * Header — barra superior fixa da aplicacao (AppBar do MUI).
@@ -3609,7 +3602,7 @@ import { useAuth } from '../../hooks/useAuth';
  * FUNCIONALIDADES:
  * 1. Exibe o titulo da aplicacao no lado esquerdo
  * 2. Mostra o nome do usuario logado
- * 3. Botao de toggle dark/light mode (se ThemeContext disponivel)
+ * 3. Botao de toggle dark/light mode (usa ThemeContext)
  * 4. Botao de logout no lado direito
  *
  * O zIndex alto (drawer + 1) garante que o Header fique ACIMA do Sidebar.
@@ -3617,6 +3610,7 @@ import { useAuth } from '../../hooks/useAuth';
  */
 export default function Header() {
   const { user, logout } = useAuth();
+  const { mode, toggleTheme } = useTheme();
 
   return (
     <AppBar
@@ -3636,6 +3630,11 @@ export default function Header() {
             {user?.name}
           </Typography>
 
+          {/* Toggle dark/light mode */}
+          <IconButton color="inherit" onClick={toggleTheme}>
+            {mode === 'dark' ? <LightMode /> : <DarkMode />}
+          </IconButton>
+
           {/* Botao de logout */}
           <Button
             color="inherit"
@@ -3651,7 +3650,7 @@ export default function Header() {
 }
 ```
 
-> **Dica**: Para adicionar toggle dark/light mode, injete o ThemeContext aqui e adicione um `IconButton` com `<DarkMode />` ou `<LightMode />` ao lado do nome do usuario. Veja a secao sobre ThemeContext mais abaixo.
+> **Nota**: O toggle de tema usa o `useTheme()` do ThemeContext (criado anteriormente). Ao clicar no icone, alterna entre dark/light mode e salva a preferencia no `localStorage`.
 
 #### Sidebar
 

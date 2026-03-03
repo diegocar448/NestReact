@@ -8,6 +8,7 @@ import {
 } from "@mui/material";
 import { Logout as LogoutIcon, DarkMode, LightMode } from "@mui/icons-material";
 import { useAuth } from "../../hooks/useAuth";
+import { useTheme } from "../../contexts/ThemeContext";
 
 /**
  * Header — barra superior fixa da aplicacao (AppBar do MUI).
@@ -23,6 +24,7 @@ import { useAuth } from "../../hooks/useAuth";
  */
 export default function Header() {
     const { user, logout } = useAuth();
+    const { mode, toggleTheme } = useTheme();
 
     return (
         <AppBar
@@ -39,6 +41,11 @@ export default function Header() {
                 <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                     {/* Nome do usuario logado */}
                     <Typography variant="body2">{user?.name}</Typography>
+
+                    {/* Toggle dark/light mode */}
+                    <IconButton color="inherit" onClick={toggleTheme}>
+                        {mode === 'dark' ? <LightMode /> : <DarkMode />}
+                    </IconButton>
 
                     {/* Botao de logout */}
                     <Button
